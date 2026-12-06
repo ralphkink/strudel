@@ -51,7 +51,7 @@ const DEVICE = 'device';
 const keyFor = (account: string | null) => `strudel.v1.library.${account ? encodeURIComponent(account) : DEVICE}`;
 
 export function newId(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   // RFC 4122 version 4 from getRandomValues, for older WebViews.
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6]! & 0x0f) | 0x40;
