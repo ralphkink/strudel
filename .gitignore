@@ -1,0 +1,7 @@
+node_modules/
+dist/
+api/dist/
+.deploy/
+smoke-artifacts/
+*.log
+.DS_Store

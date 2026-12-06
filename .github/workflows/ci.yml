@@ -1,0 +1,59 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            api/package-lock.json
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix api
+      - name: Unit tests
+        run: npm test
+      - name: Type-check and build the web app
+        run: npm run build
+      - name: Type-check and bundle the API
+        env:
+          API_DEPLOY_DIR: ${{ runner.temp }}/api-deploy
+        run: |
+          npm run build --prefix api
+          test -s "$API_DEPLOY_DIR/dist/index.js" && test -s "$API_DEPLOY_DIR/host.json"
+          # The bundle must load and register its functions outside Azure ("test mode" of @azure/functions).
+          node -e "require(process.argv[1]); console.log('API bundle loaded')" "$API_DEPLOY_DIR/dist/index.js"
+      - name: Check the infrastructure template
+        run: az bicep build --file infra/main.bicep --stdout > /dev/null
+      - name: Install Chromium for the smoke test
+        run: npx playwright install --with-deps chromium
+      - name: Smoke test the production build
+        run: npm run smoke
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: smoke-artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

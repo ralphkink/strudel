@@ -1,0 +1,24 @@
+{
+  "name": "strudel-studio-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "API for Strudel Studio: Azure Functions behind the Static Web App.",
+  "license": "AGPL-3.0-or-later",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "npm run typecheck && node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@azure/cosmos": "^4.10.0",
+    "@azure/functions": "^4.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "esbuild": "^0.28.0",
+    "typescript": "~5.9.3"
+  }
+}

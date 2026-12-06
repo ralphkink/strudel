@@ -1,0 +1,3 @@
+// Entry point: registers all functions (Azure Functions Node.js programming model v4).
+import './functions/health';
+import './functions/items';
