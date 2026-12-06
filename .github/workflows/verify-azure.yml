@@ -1,0 +1,32 @@
+name: Verify Azure access
+run-name: Bootstrap ${{ inputs.bootstrap_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      bootstrap_id:
+        description: Correlation ID for platform verification
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify assigned resource group
+        env:
+          SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          set -euo pipefail
+          test -n "$SUBSCRIPTION" && test -n "$RESOURCE_GROUP"
+          test "$(az account show --query id -o tsv)" = "$SUBSCRIPTION"
+          az group show --subscription "$SUBSCRIPTION" --name "$RESOURCE_GROUP" --query id -o tsv
