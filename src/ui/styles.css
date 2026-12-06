@@ -168,19 +168,28 @@ textarea {
   }
 }
 
+/* Phones: one row of controls, the title on a compact second row. */
 @media (max-width: 480px) {
   .top-bar {
     flex-wrap: wrap;
-    row-gap: 4px;
-    padding: 4px 8px;
+    row-gap: 2px;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .brand {
+    display: none;
+  }
+  .stop .label {
+    display: none;
+  }
+  .tools {
+    margin-left: auto;
   }
   .doc-title {
     order: 10;
     flex-basis: 100%;
-    font-size: 0.9rem;
-  }
-  .transport {
-    margin-right: auto;
+    font-size: 0.85rem;
+    padding: 0 2px;
   }
 }
 
