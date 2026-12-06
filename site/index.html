@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Strudel · coming soon</title>
+  <meta name="description" content="A live-coding music environment with an enhanced interface. Coming soon.">
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: radial-gradient(circle at 30% 20%, #2a1745 0%, #0d0b14 60%);
+      color: #e9e4f5;
+    }
+    main { max-width: 40rem; padding: 2rem; }
+    h1 { font-size: clamp(2.5rem, 8vw, 4.5rem); margin: 0 0 .5rem; letter-spacing: -.03em; }
+    h1 span { color: #c792ea; }
+    p { line-height: 1.6; color: #b9b0cf; }
+    pre {
+      background: #16121f; border: 1px solid #2f2640; border-radius: .5rem;
+      padding: 1rem; overflow-x: auto; color: #a6e3a1;
+    }
+    .status { display: inline-block; margin-top: 1rem; padding: .25rem .75rem;
+      border: 1px solid #c792ea; border-radius: 999px; color: #c792ea; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>strudel<span>_</span></h1>
+    <p>A browser-based live-coding environment for music, with an enhanced interface. Write patterns, hear them change as you type.</p>
+    <pre>note("c e g b").sound("sawtooth").lpf(800)</pre>
+    <span class="status">Under construction</span>
+  </main>
+</body>
+</html>

@@ -1,0 +1,117 @@
+name: Deploy site
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'infra/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      SUB: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TENANT: ${{ vars.AZURE_TENANT_ID }}
+      SWA_NAME: swa-strudel
+      DOMAIN: strudel.ralphkink.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble the static site
+        run: |
+          set -euo pipefail
+          rm -rf dist && cp -r site dist
+          jq -cn --arg commit "$GITHUB_SHA" '{app:"strudel",commit:$commit}' > dist/build.json
+          test -s dist/index.html && test -s dist/staticwebapp.config.json
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Provision hosting in the assigned resource group
+        id: site
+        run: |
+          set -euo pipefail
+          test -n "$SUB" && test "$RG" = rg-strudel
+          az account set --subscription "$SUB"
+          test "$(az account show --query id -o tsv)" = "$SUB"
+          test "$(az account show --query tenantId -o tsv)" = "$TENANT"
+          existing=$(az resource list -g "$RG" --resource-type Microsoft.Web/staticSites --name "$SWA_NAME" --query '[0].id' -o tsv)
+          if [[ -n "$existing" ]]; then
+            test "$(az resource show --ids "$existing" --query tags.project -o tsv)" = ralphkink/strudel
+          fi
+          region=$(az group show -n "$RG" --query location -o tsv)
+          host=$(az deployment group create -g "$RG" -n strudel-hosting -f infra/site.bicep -p location="$region" --query properties.outputs.host.value -o tsv)
+          [[ "$host" =~ ^[a-z0-9-]+([.][0-9]+)?[.]azurestaticapps[.]net$ ]]
+          token=$(az staticwebapp secrets list -n "$SWA_NAME" -g "$RG" --subscription "$SUB" --query properties.apiKey -o tsv)
+          test -n "$token"
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+          echo "host=$host" >> "$GITHUB_OUTPUT"
+          echo "Hosting: https://$host" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish the site
+        uses: Azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9
+        with:
+          azure_static_web_apps_api_token: ${{ steps.site.outputs.token }}
+          action: upload
+          app_location: dist
+          output_location: ''
+          api_location: ''
+          skip_app_build: true
+          skip_api_build: true
+      - name: Verify the published release
+        env:
+          ORIGIN: ${{ steps.site.outputs.host }}
+        run: |
+          set -euo pipefail
+          hosts="$ORIGIN"
+          status=$(az staticwebapp hostname list -n "$SWA_NAME" -g "$RG" --subscription "$SUB" --query "[?name=='$DOMAIN'].status | [0]" -o tsv || true)
+          if [[ "$status" = Ready ]]; then hosts="$hosts $DOMAIN"; fi
+          check() {
+            local host="$1" found
+            found=$(curl -fsS --max-time 10 "https://$host/build.json?release=$GITHUB_SHA" 2> "$RUNNER_TEMP/check.log" | jq -r .commit 2>> "$RUNNER_TEMP/check.log") || return 1
+            if [[ "$found" != "$GITHUB_SHA" ]]; then
+              echo "build.json reports commit '$found'" > "$RUNNER_TEMP/check.log"
+              return 1
+            fi
+            curl -fsS --max-time 20 "https://$host/" -o "$RUNNER_TEMP/index.html" 2> "$RUNNER_TEMP/check.log" || return 1
+            if ! cmp -s dist/index.html "$RUNNER_TEMP/index.html"; then
+              echo "index.html differs from the build" > "$RUNNER_TEMP/check.log"
+              return 1
+            fi
+          }
+          for host in $hosts; do
+            streak=0
+            for attempt in {1..60}; do
+              if check "$host"; then
+                streak=$((streak + 1))
+                if [ "$streak" -ge 3 ]; then break; fi
+                sleep 2
+              else
+                echo "Attempt $attempt on $host: $(head -c 200 "$RUNNER_TEMP/check.log" | tr '\n' ' ')"
+                streak=0
+                sleep 5
+              fi
+            done
+            if [ "$streak" -lt 3 ]; then
+              echo "::error::https://$host/ did not serve $GITHUB_SHA consistently."
+              exit 1
+            fi
+            echo "Verified https://$host/ at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          if [[ "$status" != Ready ]]; then
+            echo "::notice::The custom domain $DOMAIN is not bound yet (status: ${status:-none})."
+          fi

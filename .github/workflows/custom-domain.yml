@@ -1,0 +1,138 @@
+name: Bind and verify the custom domain
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['infra/domain-request.json']
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: strudel-custom-domain
+  cancel-in-progress: false
+
+jobs:
+  bind:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TENANT: ${{ vars.AZURE_TENANT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      SWA_NAME: swa-strudel
+      DOMAIN: strudel.ralphkink.com
+      DNS_ZONE: ralphkink.com
+      APP: strudel
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Check authoritative DNS and bind the custom domain
+        run: |
+          set -euo pipefail
+          : "${SUBSCRIPTION:?Missing subscription}" "${TENANT:?Missing tenant}"
+          test "$RESOURCE_GROUP" = rg-strudel
+          az account set --subscription "$SUBSCRIPTION"
+          test "$(az account show --query id -o tsv)" = "$SUBSCRIPTION"
+          test "$(az account show --query tenantId -o tsv)" = "$TENANT"
+
+          hostname="$(az staticwebapp show --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" \
+            --subscription "$SUBSCRIPTION" --query defaultHostname -o tsv)"
+          if [[ ! "$hostname" =~ ^[a-z0-9-]+([.][0-9]+)?[.]azurestaticapps[.]net$ ]]; then
+            echo "::error::Azure did not return the expected Static Web App hostname."
+            exit 1
+          fi
+          nameservers="$(dig +time=5 +tries=2 +short "$DNS_ZONE" NS)"
+          if [ -z "$nameservers" ]; then
+            echo "::error::No public nameservers found for $DNS_ZONE."
+            exit 1
+          fi
+          ready=true
+          for server in $nameservers; do
+            answer="$(dig +time=5 +tries=2 +short "@$server" "$DOMAIN" CNAME)"
+            if [ "$answer" != "$hostname." ]; then
+              echo "::warning::$server returned '${answer:-no CNAME}' for $DOMAIN."
+              ready=false
+            fi
+          done
+          if [ "$ready" != true ]; then
+            echo "::error::The CNAME for $DOMAIN does not point to $hostname yet. Publish it through ralphkink/agent-platform first."
+            exit 1
+          fi
+
+          status="$(az staticwebapp hostname list --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" \
+            --subscription "$SUBSCRIPTION" --query "[?name=='$DOMAIN'].status | [0]" -o tsv)"
+          echo "Hostname status before binding: ${status:-not bound}"
+          case "$status" in
+            Ready|Adding|Validating) ;;
+            *)
+              # A name that was just released from another site, or whose previous CNAME target is
+              # still cached, is rejected with a conflict for a few minutes. Retry with a bound.
+              bound=false
+              for attempt in {1..30}; do
+                if az staticwebapp hostname set --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" \
+                  --subscription "$SUBSCRIPTION" --hostname "$DOMAIN" --validation-method cname-delegation \
+                  --no-wait -o none 2> "$RUNNER_TEMP/bind.log"; then
+                  bound=true
+                  break
+                fi
+                cat "$RUNNER_TEMP/bind.log" >&2
+                if ! grep -q 'Conflict' "$RUNNER_TEMP/bind.log"; then
+                  exit 1
+                fi
+                echo "Attempt $attempt: $DOMAIN is not free yet; retrying in 30 s."
+                sleep 30
+              done
+              if [ "$bound" != true ]; then
+                echo "::error::Azure still reports $DOMAIN as linked to another site."
+                exit 1
+              fi
+              ;;
+          esac
+      - name: Verify the custom domain and certificate over HTTPS
+        run: |
+          set -euo pipefail
+          # Every attempt reports what it saw, and a wrong or missing answer is retried within the
+          # bound: the certificate and the edge routing take a while to follow the binding.
+          ok=false
+          status=""
+          code=""
+          app=""
+          for attempt in {1..85}; do
+            status="$(az staticwebapp hostname show -n "$SWA_NAME" -g "$RESOURCE_GROUP" --subscription "$SUBSCRIPTION" \
+              --hostname "$DOMAIN" --query status -o tsv 2>/dev/null || true)"
+            if [[ "$status" = Failed ]]; then
+              az staticwebapp hostname show -n "$SWA_NAME" -g "$RESOURCE_GROUP" --subscription "$SUBSCRIPTION" --hostname "$DOMAIN" -o json || true
+              echo "::error::Azure reported that validation of $DOMAIN failed."
+              exit 1
+            fi
+            if [[ "$status" = Ready ]]; then
+              : > "$RUNNER_TEMP/build.json"
+              code="$(curl -sS --max-time 10 -o "$RUNNER_TEMP/build.json" -w '%{http_code}' \
+                "https://$DOMAIN/build.json?probe=$attempt" 2> "$RUNNER_TEMP/curl.log" || true)"
+              app="$(jq -r '.app // empty' "$RUNNER_TEMP/build.json" 2>/dev/null || true)"
+              if [[ "$code" = 200 && "$app" = "$APP" ]]; then
+                ok=true
+                break
+              fi
+              echo "Attempt $attempt: status=$status http=${code:-none} app='$app' $(head -c 160 "$RUNNER_TEMP/curl.log" | tr '\n' ' ')"
+            else
+              echo "Attempt $attempt: hostname status '${status:-unknown}'"
+            fi
+            sleep 12
+          done
+          if [ "$ok" != true ]; then
+            echo "::error::https://$DOMAIN/build.json did not serve $APP (status=${status:-unknown} http=${code:-none} app='$app')."
+            echo "Last response body:"
+            head -c 400 "$RUNNER_TEMP/build.json" || true
+            exit 1
+          fi
+          commit="$(jq -r '.commit // empty' "$RUNNER_TEMP/build.json")"
+          az staticwebapp hostname show --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" \
+            --subscription "$SUBSCRIPTION" --hostname "$DOMAIN" --query '{name:name,status:status}' -o table
+          echo "Verified https://$DOMAIN/ serves $APP at ${commit:-unknown commit}." | tee -a "$GITHUB_STEP_SUMMARY"
