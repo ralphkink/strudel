@@ -1,0 +1,11 @@
+{
+  "name": "Strudel Studio",
+  "short_name": "Strudel",
+  "description": "Live-code music in the browser with Strudel.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#222222",
+  "theme_color": "#16121f",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

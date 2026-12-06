@@ -2,10 +2,12 @@ name: Deploy site
 on:
   push:
     branches: [main]
-    paths:
-      - 'site/**'
-      - 'infra/**'
-      - '.github/workflows/deploy.yml'
+    paths-ignore:
+      - '**.md'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/custom-domain.yml'
+      - '.github/workflows/verify-azure.yml'
+      - 'infra/domain-request.json'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +18,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       id-token: write
@@ -26,55 +28,115 @@ jobs:
       TENANT: ${{ vars.AZURE_TENANT_ID }}
       SWA_NAME: swa-strudel
       DOMAIN: strudel.ralphkink.com
+      # Region of the Cosmos DB account. Empty means the resource group's region.
+      COSMOS_LOCATION: ''
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Assemble the static site
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            api/package-lock.json
+      - name: Build and test
+        env:
+          API_DEPLOY_DIR: ${{ github.workspace }}/.deploy/api
         run: |
           set -euo pipefail
-          rm -rf dist && cp -r site dist
+          npm ci
+          npm ci --prefix api
+          npm test
+          npm run build
+          npm run build --prefix api
           jq -cn --arg commit "$GITHUB_SHA" '{app:"strudel",commit:$commit}' > dist/build.json
           test -s dist/index.html && test -s dist/staticwebapp.config.json
+          test -s .deploy/api/dist/index.js && test -s .deploy/api/host.json
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Provision hosting in the assigned resource group
-        id: site
+      - name: Provision hosting and database in the assigned resource group
+        id: infra
         run: |
           set -euo pipefail
           test -n "$SUB" && test "$RG" = rg-strudel
           az account set --subscription "$SUB"
           test "$(az account show --query id -o tsv)" = "$SUB"
           test "$(az account show --query tenantId -o tsv)" = "$TENANT"
-          existing=$(az resource list -g "$RG" --resource-type Microsoft.Web/staticSites --name "$SWA_NAME" --query '[0].id' -o tsv)
-          if [[ -n "$existing" ]]; then
-            test "$(az resource show --ids "$existing" --query tags.project -o tsv)" = ralphkink/strudel
-          fi
+          # Reuse existing resources only when they belong to this project.
+          for type in Microsoft.Web/staticSites Microsoft.DocumentDB/databaseAccounts; do
+            for id in $(az resource list -g "$RG" --resource-type "$type" --query '[].id' -o tsv); do
+              owner=$(az resource show --ids "$id" --query tags.project -o tsv)
+              if [[ "$owner" != ralphkink/strudel ]]; then
+                echo "::error::$id is not tagged as part of ralphkink/strudel."
+                exit 1
+              fi
+            done
+          done
           region=$(az group show -n "$RG" --query location -o tsv)
-          host=$(az deployment group create -g "$RG" -n strudel-hosting -f infra/site.bicep -p location="$region" --query properties.outputs.host.value -o tsv)
+          cosmos_region="${COSMOS_LOCATION:-$region}"
+          if ! az deployment group create -g "$RG" -n strudel-infra -f infra/main.bicep \
+              -p location="$region" cosmosLocation="$cosmos_region" \
+              --query properties.outputs -o json > "$RUNNER_TEMP/outputs.json" 2> "$RUNNER_TEMP/deploy.err"; then
+            cat "$RUNNER_TEMP/deploy.err" >&2
+            if grep -qi 'free tier' "$RUNNER_TEMP/deploy.err"; then
+              echo "::error::The Cosmos DB free tier is already used by another account in this subscription. Decide whether to use a paid account (set cosmosFreeTier=false) before retrying."
+            fi
+            if grep -qi 'MissingSubscriptionRegistration\|not registered' "$RUNNER_TEMP/deploy.err"; then
+              echo "::error::A resource provider is not registered in the subscription. Register it through ralphkink/agent-platform."
+            fi
+            exit 1
+          fi
+          host=$(jq -r .host.value "$RUNNER_TEMP/outputs.json")
           [[ "$host" =~ ^[a-z0-9-]+([.][0-9]+)?[.]azurestaticapps[.]net$ ]]
+          {
+            echo "host=$host"
+            echo "cosmos_account=$(jq -r .cosmosAccount.value "$RUNNER_TEMP/outputs.json")"
+            echo "cosmos_endpoint=$(jq -r .cosmosEndpoint.value "$RUNNER_TEMP/outputs.json")"
+            echo "cosmos_database=$(jq -r .cosmosDatabase.value "$RUNNER_TEMP/outputs.json")"
+            echo "cosmos_container=$(jq -r .cosmosContainer.value "$RUNNER_TEMP/outputs.json")"
+          } >> "$GITHUB_OUTPUT"
+          echo "Hosting: https://$host (Cosmos DB in $cosmos_region)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Configure the API settings
+        env:
+          ACCOUNT: ${{ steps.infra.outputs.cosmos_account }}
+          ENDPOINT: ${{ steps.infra.outputs.cosmos_endpoint }}
+          DATABASE: ${{ steps.infra.outputs.cosmos_database }}
+          CONTAINER: ${{ steps.infra.outputs.cosmos_container }}
+        run: |
+          set -euo pipefail
+          key=$(az cosmosdb keys list -n "$ACCOUNT" -g "$RG" --type keys --query primaryMasterKey -o tsv)
+          test -n "$key"
+          echo "::add-mask::$key"
+          az staticwebapp appsettings set -n "$SWA_NAME" -g "$RG" --setting-names \
+            "COSMOS_ENDPOINT=$ENDPOINT" "COSMOS_KEY=$key" "COSMOS_DATABASE=$DATABASE" "COSMOS_CONTAINER=$CONTAINER" \
+            -o none
+          echo "API settings updated for $SWA_NAME." >> "$GITHUB_STEP_SUMMARY"
+      - name: Get the deployment token
+        id: token
+        run: |
+          set -euo pipefail
           token=$(az staticwebapp secrets list -n "$SWA_NAME" -g "$RG" --subscription "$SUB" --query properties.apiKey -o tsv)
           test -n "$token"
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-          echo "host=$host" >> "$GITHUB_OUTPUT"
-          echo "Hosting: https://$host" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Publish the site
+      - name: Publish the site and API
         uses: Azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9
         with:
-          azure_static_web_apps_api_token: ${{ steps.site.outputs.token }}
+          azure_static_web_apps_api_token: ${{ steps.token.outputs.token }}
           action: upload
           app_location: dist
           output_location: ''
-          api_location: ''
+          api_location: .deploy/api
           skip_app_build: true
           skip_api_build: true
       - name: Verify the published release
         env:
-          ORIGIN: ${{ steps.site.outputs.host }}
+          ORIGIN: ${{ steps.infra.outputs.host }}
         run: |
           set -euo pipefail
           hosts="$ORIGIN"
@@ -92,6 +154,15 @@ jobs:
               echo "index.html differs from the build" > "$RUNNER_TEMP/check.log"
               return 1
             fi
+            # The API runs this release and reaches the database.
+            curl -sS --max-time 20 "https://$host/api/health" -o "$RUNNER_TEMP/health.json" 2> "$RUNNER_TEMP/check.log" || return 1
+            local api_commit api_db
+            api_commit=$(jq -r '.commit // empty' "$RUNNER_TEMP/health.json" 2>/dev/null || true)
+            api_db=$(jq -r '.database // empty' "$RUNNER_TEMP/health.json" 2>/dev/null || true)
+            if [[ "$api_commit" != "$GITHUB_SHA" || "$api_db" != ok ]]; then
+              echo "api/health: $(head -c 300 "$RUNNER_TEMP/health.json")" > "$RUNNER_TEMP/check.log"
+              return 1
+            fi
           }
           for host in $hosts; do
             streak=0
@@ -101,7 +172,7 @@ jobs:
                 if [ "$streak" -ge 3 ]; then break; fi
                 sleep 2
               else
-                echo "Attempt $attempt on $host: $(head -c 200 "$RUNNER_TEMP/check.log" | tr '\n' ' ')"
+                echo "Attempt $attempt on $host: $(head -c 300 "$RUNNER_TEMP/check.log" | tr '\n' ' ')"
                 streak=0
                 sleep 5
               fi
@@ -110,7 +181,20 @@ jobs:
               echo "::error::https://$host/ did not serve $GITHUB_SHA consistently."
               exit 1
             fi
-            echo "Verified https://$host/ at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            # Library endpoints require sign-in; sign-in providers are available.
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$host/api/items")
+            if [[ "$code" != 401 ]]; then
+              echo "::error::https://$host/api/items returned $code without sign-in (expected 401)."
+              exit 1
+            fi
+            for provider in github aad; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$host/.auth/login/$provider")
+              if [[ "$code" != 302 ]]; then
+                echo "::error::https://$host/.auth/login/$provider returned $code (expected 302)."
+                exit 1
+              fi
+            done
+            echo "Verified https://$host/ at $GITHUB_SHA: site, API, database and sign-in." | tee -a "$GITHUB_STEP_SUMMARY"
           done
           if [[ "$status" != Ready ]]; then
             echo "::notice::The custom domain $DOMAIN is not bound yet (status: ${status:-none})."
