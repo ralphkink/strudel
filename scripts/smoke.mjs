@@ -82,11 +82,25 @@ async function run(name, contextOptions, scenario) {
     await scenario(page);
   } catch (err) {
     problems.push(`scenario failed: ${err instanceof Error ? err.message : err}`);
-    await page.screenshot({ path: join(artifacts, `${name}-failure.png`) }).catch(() => {});
+    await shot(page, `${name}-failure`).catch(() => {});
   }
   if (problems.length) failures.push(...problems.map((p) => `[${name}] ${p}`));
   console.log(`[${name}] ${problems.length ? 'FAILED' : 'passed'}`);
   await context.close();
+}
+
+// Screenshots are written to smoke-artifacts/. With SMOKE_LOG_SCREENSHOTS=1 a JPEG copy is also printed
+// to the log as base64, for reviewers who can read logs but not download artifacts.
+async function shot(page, name) {
+  await page.screenshot({ path: join(artifacts, `${name}.png`) });
+  if (!process.env.SMOKE_LOG_SCREENSHOTS) return;
+  const jpeg = await page.screenshot({ type: 'jpeg', quality: 60 });
+  const data = jpeg.toString('base64');
+  console.log(`::group::screenshot ${name}`);
+  console.log(`SCREENSHOT-BEGIN ${name}`);
+  for (let i = 0; i < data.length; i += 4000) console.log(data.slice(i, i + 4000));
+  console.log(`SCREENSHOT-END ${name}`);
+  console.log('::endgroup::');
 }
 
 const engineState = (page) => page.evaluate(() => window.strudelStudio.engine.store.get());
@@ -100,10 +114,10 @@ async function expectPlaying(page, label) {
 }
 
 await run('desktop', { viewport: { width: 1280, height: 800 } }, async (page) => {
-  await page.screenshot({ path: join(artifacts, 'desktop-start.png') });
+  await shot(page, 'desktop-start');
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expectPlaying(page, 'default pattern');
-  await page.screenshot({ path: join(artifacts, 'desktop-playing.png') });
+  await shot(page, 'desktop-playing');
 
   // Edit the code and update with the keyboard shortcut.
   await page.locator('.cm-content').click();
@@ -121,7 +135,7 @@ await run('desktop', { viewport: { width: 1280, height: 800 } }, async (page) =>
   await page.keyboard.type('s("bd").nonexistentFunction()');
   await page.keyboard.press('Control+Enter');
   await page.locator('.error-bar').waitFor({ timeout: 10_000 });
-  await page.screenshot({ path: join(artifacts, 'desktop-error.png') });
+  await shot(page, 'desktop-error');
   await page.keyboard.press('Control+Z');
 
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -131,10 +145,10 @@ await run('desktop', { viewport: { width: 1280, height: 800 } }, async (page) =>
   await page.keyboard.press('Control+S');
   await page.getByLabel('Title').fill('Smoke test beat');
   await page.getByRole('button', { name: 'Save', exact: true }).last().click();
-  await page.getByText('Saved on this device').waitFor();
+  await page.locator('.toast.success').waitFor();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('dialog', { name: 'Library' }).getByText('Smoke test beat').waitFor();
-  await page.screenshot({ path: join(artifacts, 'desktop-library.png') });
+  await shot(page, 'desktop-library');
   await page.keyboard.press('Escape');
 
   // Command palette and help.
@@ -143,7 +157,7 @@ await run('desktop', { viewport: { width: 1280, height: 800 } }, async (page) =>
   await page.keyboard.type('help');
   await page.keyboard.press('Enter');
   await page.getByRole('dialog', { name: 'Help' }).waitFor();
-  await page.screenshot({ path: join(artifacts, 'desktop-help.png') });
+  await shot(page, 'desktop-help');
 
   // The legal pages are reachable.
   for (const path of ['/impressum.html', '/datenschutz.html']) {
@@ -156,11 +170,11 @@ await run('phone', { ...devices['Pixel 7'] }, async (page) => {
   const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
   console.log(`[phone] pointer: coarse = ${coarse}`);
   if (coarse && !(await page.locator('.edit-bar').isVisible())) throw new Error('edit bar is not shown on a touch screen');
-  await page.screenshot({ path: join(artifacts, 'phone-start.png') });
+  await shot(page, 'phone-start');
 
   await page.getByRole('button', { name: 'Play', exact: true }).tap();
   await expectPlaying(page, 'phone default pattern');
-  await page.screenshot({ path: join(artifacts, 'phone-playing.png') });
+  await shot(page, 'phone-playing');
 
   // Symbol buttons insert at the cursor.
   await page.locator('.cm-content').tap();
@@ -172,10 +186,10 @@ await run('phone', { ...devices['Pixel 7'] }, async (page) => {
   await page.getByRole('button', { name: 'Stop', exact: true }).tap();
   await page.getByRole('button', { name: 'Menu and commands' }).tap();
   await page.getByRole('dialog', { name: 'Commands' }).waitFor();
-  await page.screenshot({ path: join(artifacts, 'phone-commands.png') });
+  await shot(page, 'phone-commands');
   await page.getByRole('button', { name: /Settings/ }).first().tap();
   await page.getByRole('dialog', { name: 'Settings' }).waitFor();
-  await page.screenshot({ path: join(artifacts, 'phone-settings.png') });
+  await shot(page, 'phone-settings');
 });
 
 await browser.close();

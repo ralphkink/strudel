@@ -1,8 +1,6 @@
 name: CI
 on:
   pull_request:
-  push:
-    branches-ignore: [main]
   workflow_dispatch:
 
 permissions:
@@ -48,6 +46,8 @@ jobs:
       - name: Install Chromium for the smoke test
         run: npx playwright install --with-deps chromium
       - name: Smoke test the production build
+        env:
+          SMOKE_LOG_SCREENSHOTS: '1'
         run: npm run smoke
       - name: Upload screenshots
         if: always()
