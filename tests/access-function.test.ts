@@ -29,12 +29,18 @@ vi.mock('../api/src/cosmos', () => ({
         if (!doc) throw { code: 404 };
         return { resource: doc };
       },
+      delete: async () => {
+        if (!store.delete(key(pk, id))) throw { code: 404 };
+        return {};
+      },
     }),
     items: {
       upsert: put,
-      query: (spec: { query: string }) => ({
+      query: (spec: { query: string; parameters?: { value: string }[] }, options?: { partitionKey?: string }) => ({
         fetchAll: async () => ({
-          resources: [...store.values()].filter((d) => spec.query.includes(`"${d.docType}"`) && (!spec.query.includes('@owner') || false)),
+          resources: spec.query.includes('@owner')
+            ? [...store.values()].filter((d) => d.ownerId === options?.partitionKey && d.ownerId === spec.parameters?.[0]?.value)
+            : [...store.values()].filter((d) => spec.query.includes(`"${d.docType}"`)),
         }),
       }),
     },
@@ -125,5 +131,27 @@ describe('allow-list and users', () => {
     expect((await h.me!(request(bob), context)).jsonBody).toMatchObject({ allowed: false, removed: true });
     await h['admin-allowlist']!(request(admin, 'PUT', { entries: ['bob-dev'] }), context);
     expect((await h.me!(request(bob), context)).jsonBody).toMatchObject({ allowed: true, removed: false });
+  });
+
+  it('deletes all data of a removed account, and only of a removed one', async () => {
+    await h['admin-allowlist']!(request(admin, 'PUT', { entries: ['alice@example.com', 'bob-dev'] }), context);
+    for (const who of [admin, alice, bob]) await h.me!(request(who), context);
+    store.set(key('aad:m1', 'item-1'), { id: 'item-1', ownerId: 'aad:m1', docType: 'item' });
+    store.set(key('aad:m1', 'ai-usage'), { id: 'ai-usage', ownerId: 'aad:m1', docType: 'ai-usage' });
+    store.set(key('github:g1', 'item-2'), { id: 'item-2', ownerId: 'github:g1', docType: 'item' });
+
+    const purge = (who: string, ownerId: string) => h['admin-user-action']!(request(who, 'POST', { ownerId }, { action: 'purge' }), context);
+    expect((await purge(alice, 'github:g1')).status).toBe(403);
+    expect((await purge(admin, 'aad:m1')).status).toBe(409);
+    expect(store.has(key('aad:m1', 'item-1'))).toBe(true);
+
+    await h['admin-user-action']!(request(admin, 'POST', { ownerId: 'aad:m1' }, { action: 'remove' }), context);
+    const purged = await purge(admin, 'aad:m1');
+    expect(purged.jsonBody).toMatchObject({ deleted: 3, entries: ['bob-dev'] });
+    expect([...store.keys()].filter((k) => k.startsWith('aad:m1/'))).toEqual([]);
+    expect(store.has(key('github:g1', 'item-2'))).toBe(true);
+    const users = (purged.jsonBody as { users: { name: string }[] }).users.map((u) => u.name);
+    expect(users).not.toContain('alice@example.com');
+    expect((await h.me!(request(alice), context)).jsonBody).toEqual({ allowed: false, admin: false, removed: false });
   });
 });

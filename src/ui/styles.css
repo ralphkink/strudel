@@ -1425,3 +1425,10 @@ body.is-resizing {
   max-height: none;
   flex: 1;
 }
+
+.admin-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}

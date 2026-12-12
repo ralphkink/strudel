@@ -27,7 +27,7 @@ export interface AccountApi {
   saveAllowlist(entries: string[]): Promise<string[]>;
   users(): Promise<UserSummary[]>;
   /** Returns the updated users and allow-list. */
-  setUserAccess(ownerId: string, action: 'remove' | 'restore'): Promise<{ users: UserSummary[]; entries: string[] }>;
+  setUserAccess(ownerId: string, action: 'remove' | 'restore' | 'purge'): Promise<{ users: UserSummary[]; entries: string[] }>;
 }
 
 export function createAccountApi(
