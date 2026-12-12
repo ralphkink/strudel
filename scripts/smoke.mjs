@@ -204,9 +204,21 @@ async function mockSignedIn(page) {
   await page.route('**/api/items', (route) => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/ai/assist', async (route) => {
     const body = route.request().postDataJSON();
-    if (!body?.prompt || typeof body.code !== 'string') return route.fulfill({ status: 400, json: { error: 'bad request' } });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    return route.fulfill({ json: { code: ASSIST_CODE, explanation: 'Added hi-hats on eighths with a 909 kit.', remainingToday: 49 } });
+    if (!body?.prompt || typeof body.code !== 'string' || !body.model || !body.effort) {
+      return route.fulfill({ status: 400, json: { error: 'bad request' } });
+    }
+    const answer = JSON.stringify({ explanation: 'Added hi-hats on eighths with a 909 kit.', code: ASSIST_CODE });
+    const events = [
+      { type: 'reasoning', delta: 'Keeping the kick, adding closed hi-hats on eighths.' },
+      { type: 'output', delta: answer.slice(0, 40) },
+      { type: 'output', delta: answer.slice(40) },
+      { type: 'result', code: ASSIST_CODE, explanation: 'Added hi-hats on eighths with a 909 kit.', creditsLeft: 96 },
+    ];
+    return route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
+    });
   });
 }
 
@@ -222,9 +234,12 @@ for (const [name, options] of [
       const before = await page.evaluate(() => window.strudelStudio.engine.getCode());
       await page.getByRole('button', { name: 'AI assistant' })[tap]();
       const panel = page.getByRole('dialog', { name: 'AI assistant' });
+      await panel.getByLabel('Model').selectOption('gpt-6-luna');
+      await panel.getByRole('button', { name: 'Medium' })[tap]();
       await panel.getByLabel('Request').fill('add hi-hats on eighths');
       await panel.getByRole('button', { name: 'Generate' })[tap]();
       await panel.getByText('Added hi-hats').waitFor();
+      await panel.getByText('96 left today').waitFor();
       await shot(page, `${name}-result`);
       await panel.getByRole('button', { name: 'Replace editor code' })[tap]();
       await page.waitForFunction((code) => window.strudelStudio.engine.getCode() === code, ASSIST_CODE);
