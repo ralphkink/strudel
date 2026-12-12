@@ -1,0 +1,93 @@
+name: Streaming probe
+# Answers whether managed functions behind Azure Static Web Apps stream HTTP responses. It deploys a tiny probe API to
+# the staging environment "probe" (never to production), measures when the streamed events arrive, and removes the
+# environment again. The verdict is reported as a notice annotation and in the job summary.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['api/probe/**', 'scripts/stream-probe.mjs', '.github/workflows/stream-probe.yml']
+permissions:
+  contents: read
+concurrency:
+  group: stream-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      SUB: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      SWA_NAME: swa-strudel
+      ENV_NAME: probe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the probe
+        run: |
+          set -euo pipefail
+          npm ci --prefix api
+          mkdir -p .probe/api/dist .probe/site
+          api/node_modules/.bin/esbuild api/probe/index.ts --bundle --platform=node --target=node22 --format=cjs \
+            --external:@azure/functions-core --outfile=.probe/api/dist/index.js
+          cp api/host.json .probe/api/host.json
+          echo '{"name":"stream-probe","private":true,"main":"dist/index.js"}' > .probe/api/package.json
+          echo '<!doctype html><title>probe</title>' > .probe/site/index.html
+          echo '{"platform":{"apiRuntime":"node:22"}}' > .probe/site/staticwebapp.config.json
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Get the deployment token
+        id: token
+        run: |
+          set -euo pipefail
+          test "$RG" = rg-strudel
+          token=$(az staticwebapp secrets list -n "$SWA_NAME" -g "$RG" --subscription "$SUB" --query properties.apiKey -o tsv)
+          test -n "$token"
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+      - name: Deploy the probe to the staging environment
+        uses: Azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9
+        with:
+          azure_static_web_apps_api_token: ${{ steps.token.outputs.token }}
+          action: upload
+          app_location: .probe/site
+          output_location: ''
+          api_location: .probe/api
+          skip_app_build: true
+          skip_api_build: true
+          deployment_environment: probe
+      - name: Measure
+        run: |
+          set -euo pipefail
+          az staticwebapp environment list -n "$SWA_NAME" -g "$RG" --subscription "$SUB" -o json > "$RUNNER_TEMP/envs.json"
+          host=$(jq -r --arg e "$ENV_NAME" '[.[] | select(.buildId == $e or .name == $e)][0].hostname // empty' "$RUNNER_TEMP/envs.json")
+          if [[ -z "$host" ]]; then
+            echo "::error::Probe environment not found."; jq -c '[.[] | {name, buildId, hostname}]' "$RUNNER_TEMP/envs.json"; exit 1
+          fi
+          echo "Probe host: $host"
+          for attempt in {1..40}; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "https://$host/api/stream-probe" || true)
+            [[ "$code" == 200 ]] && break
+            echo "Attempt $attempt: $code"; sleep 10
+          done
+          for run in 1 2 3; do
+            result=$(node scripts/stream-probe.mjs "https://$host/api/stream-probe")
+            echo "$result"
+            echo "Run $run: \`$result\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Streaming probe run $run::$(jq -c '{verdict, status, contentType, arrivals: [.arrivals[] | [.serverMs, .clientMs]]}' <<< "$result")"
+          done
+      - name: Remove the probe environment
+        if: always() && steps.token.outcome == 'success'
+        run: az staticwebapp environment delete -n "$SWA_NAME" -g "$RG" --subscription "$SUB" --environment-name "$ENV_NAME" --yes -o none || true
