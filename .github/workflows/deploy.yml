@@ -8,6 +8,9 @@ on:
       - '.github/workflows/custom-domain.yml'
       - '.github/workflows/verify-azure.yml'
       - 'infra/domain-request.json'
+      - 'api/probe/**'
+      - 'scripts/stream-probe.mjs'
+      - '.github/workflows/stream-probe.yml'
   workflow_dispatch:
 permissions:
   contents: read
