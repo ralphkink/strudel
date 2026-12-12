@@ -82,11 +82,12 @@ jobs:
             [[ "$code" == 200 ]] && break
             echo "Attempt $attempt: $code"; sleep 10
           done
-          for run in 1 2 3; do
-            result=$(node scripts/stream-probe.mjs "https://$host/api/stream-probe")
+          for run in short long; do
+            query=$([[ $run == long ]] && echo 'count=14&interval=5000' || echo 'count=6&interval=1500')
+            result=$(node scripts/stream-probe.mjs "https://$host/api/stream-probe?$query")
             echo "$result"
             echo "Run $run: \`$result\`" >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice title=Streaming probe run $run::$(jq -c '{verdict, status, contentType, arrivals: [.arrivals[] | [.serverMs, .clientMs]]}' <<< "$result")"
+            echo "::notice title=Streaming probe run $run::$(jq -c '{verdict, failure, totalMs, status, arrivals: [.arrivals[] | [.serverMs, .clientMs]]}' <<< "$result")"
           done
       - name: Remove the probe environment
         if: always() && steps.token.outcome == 'success'
