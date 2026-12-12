@@ -4,6 +4,7 @@ main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
 a { color: #ffcc00; }
 h1 { font-size: 1.8rem; margin: 1rem 0; }
 h2 { font-size: 1.2rem; margin-top: 2rem; }
-.draft { border: 1px solid #ffcc00; border-radius: 8px; padding: .75rem 1rem; background: #2c2a1f; }
-.placeholder { background: #3a3520; padding: 0 .25rem; border-radius: 3px; }
+h3 { font-size: 1rem; margin-top: 1.25rem; }
 nav { display: flex; gap: 1rem; flex-wrap: wrap; }
+.notice { border: 1px solid #ffcc00; border-radius: 8px; padding: .75rem 1rem; background: #2c2a1f; }
+.updated { color: #aaa; font-size: .9rem; }
