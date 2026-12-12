@@ -298,6 +298,11 @@ await run(
     await sheet.locator('.admin-user', { hasText: 'alice@example.com' }).getByRole('button', { name: 'Confirm' }).click();
     await sheet.locator('.admin-user', { hasText: 'alice@example.com' }).getByText('removed').waitFor();
     await shot(page, 'admin-account');
+    await sheet.locator('.admin-user', { hasText: 'alice@example.com' }).getByRole('button', { name: 'Delete all data' }).click();
+    const confirm = page.getByRole('dialog', { name: /Delete alice@example.com permanently/ });
+    await shot(page, 'admin-purge-confirm');
+    await confirm.getByRole('button', { name: 'Delete permanently' }).click();
+    await sheet.locator('.admin-user', { hasText: 'alice@example.com' }).waitFor({ state: 'detached' });
   },
   async (page) => {
     let entries = ['alice@example.com', 'bob-dev'];
@@ -317,6 +322,12 @@ await run(
       return route.fulfill({ json: { entries } });
     });
     await page.route('**/api/manage/users', (route) => route.fulfill({ json: { users } }));
+    await page.route('**/api/manage/users/purge', (route) => {
+      const index = users.findIndex((u) => u.ownerId === route.request().postDataJSON().ownerId && u.status === 'removed');
+      if (index < 0) return route.fulfill({ status: 409, json: { error: 'Remove the account first.' } });
+      users.splice(index, 1);
+      return route.fulfill({ json: { users, entries, deleted: 2 } });
+    });
     await page.route('**/api/manage/users/remove', (route) => {
       const user = users.find((u) => u.ownerId === route.request().postDataJSON().ownerId);
       user.status = 'removed';

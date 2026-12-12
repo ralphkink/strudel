@@ -4,6 +4,9 @@ import {
   isAllowed,
   listUsers,
   parseAllowlist,
+  purgeAccountData,
+  userStatus,
+  withPurged,
   readAccessConfig,
   recordProfile,
   withEntries,
@@ -85,13 +88,14 @@ async function users(request: HttpRequest, context: InvocationContext): Promise<
 
 /**
  * POST /api/manage/users/{action} with { ownerId }: "remove" blocks the account and takes it off the allow-list
- * (its library and data are kept); "restore" reverses that.
+ * (its library and data are kept); "restore" reverses that; "purge" permanently deletes all data of an account that
+ * was removed before (items, AI usage, registry entry, allow-list and removal entries).
  */
 async function userAction(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
   const admin = adminOnly(request);
   if (!('userId' in admin)) return admin;
   const action = request.params.action;
-  if (action !== 'remove' && action !== 'restore') return error(404, 'Unknown action.');
+  if (action !== 'remove' && action !== 'restore' && action !== 'purge') return error(404, 'Unknown action.');
   let ownerId: unknown;
   try {
     ownerId = (await readBody(request) as { ownerId?: unknown } | null)?.ownerId;
@@ -109,6 +113,13 @@ async function userAction(request: HttpRequest, context: InvocationContext): Pro
     }
     if (!profile || profile.docType !== 'profile') return error(404, 'Account not found.');
     const config = await readAccessConfig(true);
+    if (action === 'purge') {
+      if (userStatus(profile, config) !== 'removed') return error(409, 'Remove the account first. Only removed accounts can be deleted.');
+      const deleted = await purgeAccountData(ownerId);
+      const saved = await writeAccessConfig(withPurged(config, ownerId, profile.name));
+      context.log('user purged', deleted);
+      return json(200, { users: await listUsers(saved), entries: saved.entries, deleted });
+    }
     const next = action === 'remove' ? withRemoved(config, ownerId, profile.name, new Date()) : withRestored(config, ownerId, profile.name);
     const saved = await writeAccessConfig(next);
     context.log(`user ${action}d`);

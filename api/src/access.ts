@@ -128,6 +128,31 @@ export function withRestored(config: AccessConfig, ownerId: string, name: string
   return { entries, blocked: config.blocked.filter((b) => b.ownerId !== ownerId) };
 }
 
+/** Forgets a purged account entirely: off the allow-list and out of the removed list. */
+export function withPurged(config: AccessConfig, ownerId: string, name: string): AccessConfig {
+  const normalized = normalizeEntry(name);
+  return { entries: config.entries.filter((entry) => entry !== normalized), blocked: config.blocked.filter((b) => b.ownerId !== ownerId) };
+}
+
+/**
+ * Permanently deletes every document of an account: library items, AI usage and the registry entry. All of an
+ * account's documents live in its own partition (ownerId), so one partition query finds them.
+ */
+export async function purgeAccountData(ownerId: string): Promise<number> {
+  const container = itemsContainer();
+  const { resources } = await container.items
+    .query<{ id: string }>({ query: 'SELECT c.id FROM c WHERE c.ownerId = @owner', parameters: [{ name: '@owner', value: ownerId }] }, { partitionKey: ownerId })
+    .fetchAll();
+  for (const { id } of resources) {
+    try {
+      await container.item(id, ownerId).delete();
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 404) throw err;
+    }
+  }
+  return resources.length;
+}
+
 /** Test hook. */
 export function clearAccessCache(): void {
   cache = null;
