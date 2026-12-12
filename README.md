@@ -63,9 +63,9 @@ API (all require sign-in, enforced by `staticwebapp.config.json` and again in th
 | `POST` | `/api/ai/assist` | AI assistant: `{ prompt, code, model, effort }` → server-sent events (`reasoning`, `output`, then `result` or `error`) |
 | `GET` | `/api/ai/credits` | Credits left today; `POST /api/ai/credits/reset` resets them (admin only) |
 | `GET` | `/api/me` | Records the account as signed up; returns `{ allowed, admin, removed }` |
-| `GET`, `PUT` | `/api/admin/allowlist` | Admin: read or replace the allow-list |
-| `GET` | `/api/admin/users` | Admin: signed-up accounts with their status |
-| `POST` | `/api/admin/users/remove`, `/restore` | Admin: `{ ownerId }`, block or unblock an account (data kept) |
+| `GET`, `PUT` | `/api/manage/allowlist` | Admin: read or replace the allow-list |
+| `GET` | `/api/manage/users` | Admin: signed-up accounts with their status |
+| `POST` | `/api/manage/users/remove`, `/restore` | Admin: `{ ownerId }`, block or unblock an account (data kept) |
 | `GET` | `/api/health` | Public health check (release commit, database reachability, whether the AI key is set) |
 
 ### AI assistant

@@ -47,7 +47,7 @@ async function readBody(request: HttpRequest): Promise<unknown> {
   return JSON.parse(text);
 }
 
-/** GET and PUT /api/admin/allowlist: the admin reads and replaces the allow-list. */
+/** GET and PUT /api/manage/allowlist: the admin reads and replaces the allow-list. */
 async function allowlist(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
   const admin = adminOnly(request);
   if (!('userId' in admin)) return admin;
@@ -71,7 +71,7 @@ async function allowlist(request: HttpRequest, context: InvocationContext): Prom
   }
 }
 
-/** GET /api/admin/users: everyone who has signed in, with their status. */
+/** GET /api/manage/users: everyone who has signed in, with their status. */
 async function users(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
   const admin = adminOnly(request);
   if (!('userId' in admin)) return admin;
@@ -84,7 +84,7 @@ async function users(request: HttpRequest, context: InvocationContext): Promise<
 }
 
 /**
- * POST /api/admin/users/{action} with { ownerId }: "remove" blocks the account and takes it off the allow-list
+ * POST /api/manage/users/{action} with { ownerId }: "remove" blocks the account and takes it off the allow-list
  * (its library and data are kept); "restore" reverses that.
  */
 async function userAction(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
@@ -120,6 +120,7 @@ async function userAction(request: HttpRequest, context: InvocationContext): Pro
 }
 
 app.http('me', { route: 'me', methods: ['GET'], authLevel: 'anonymous', handler: me });
-app.http('admin-allowlist', { route: 'admin/allowlist', methods: ['GET', 'PUT'], authLevel: 'anonymous', handler: allowlist });
-app.http('admin-users', { route: 'admin/users', methods: ['GET'], authLevel: 'anonymous', handler: users });
-app.http('admin-user-action', { route: 'admin/users/{action}', methods: ['POST'], authLevel: 'anonymous', handler: userAction });
+// Routes under "admin/" are reserved by the Azure Functions host (its own admin API) and never reach a function.
+app.http('admin-allowlist', { route: 'manage/allowlist', methods: ['GET', 'PUT'], authLevel: 'anonymous', handler: allowlist });
+app.http('admin-users', { route: 'manage/users', methods: ['GET'], authLevel: 'anonymous', handler: users });
+app.http('admin-user-action', { route: 'manage/users/{action}', methods: ['POST'], authLevel: 'anonymous', handler: userAction });

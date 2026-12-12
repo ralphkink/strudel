@@ -312,12 +312,12 @@ await run(
     );
     await page.route('**/api/me', (route) => route.fulfill({ json: { allowed: true, admin: true, removed: false } }));
     await page.route('**/api/items', (route) => route.fulfill({ json: { items: [] } }));
-    await page.route('**/api/admin/allowlist', (route) => {
+    await page.route('**/api/manage/allowlist', (route) => {
       if (route.request().method() === 'PUT') entries = route.request().postDataJSON().entries;
       return route.fulfill({ json: { entries } });
     });
-    await page.route('**/api/admin/users', (route) => route.fulfill({ json: { users } }));
-    await page.route('**/api/admin/users/remove', (route) => {
+    await page.route('**/api/manage/users', (route) => route.fulfill({ json: { users } }));
+    await page.route('**/api/manage/users/remove', (route) => {
       const user = users.find((u) => u.ownerId === route.request().postDataJSON().ownerId);
       user.status = 'removed';
       entries = entries.filter((e) => e !== user.name);

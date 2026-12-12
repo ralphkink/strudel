@@ -3,8 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Handler = (request: unknown, context: unknown) => Promise<{ status?: number; jsonBody?: unknown }>;
 const handlers = new Map<string, Handler>();
+const routes: string[] = [];
 vi.mock('../api/node_modules/@azure/functions', () => ({
-  app: { http: (name: string, options: { handler: Handler }) => handlers.set(name, options.handler), setup: () => {} },
+  app: {
+    http: (name: string, options: { handler: Handler; route: string }) => {
+      handlers.set(name, options.handler);
+      routes.push(options.route);
+    },
+    setup: () => {},
+  },
 }));
 
 const store = new Map<string, Record<string, unknown>>();
@@ -63,6 +70,13 @@ beforeEach(async () => {
 });
 
 describe('allow-list and users', () => {
+  it('uses no route that the Functions host reserves', async () => {
+    await import('../api/src/functions/assistant');
+    await import('../api/src/functions/health');
+    expect(routes.length).toBeGreaterThan(5);
+    for (const route of routes) expect(route.split('/')[0], route).not.toMatch(/^(admin|runtime)$/i);
+  });
+
   it('lets only allow-listed accounts and the admin use the account features', async () => {
     expect((await h.me!(request(alice), context)).jsonBody).toEqual({ allowed: false, admin: false, removed: false });
     expect((await h['items-list']!(request(alice), context)).status).toBe(403);
