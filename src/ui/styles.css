@@ -1083,3 +1083,42 @@ kbd {
   background: var(--ui-danger);
   color: #fff;
 }
+
+/* AI assistant */
+
+.assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.assistant-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--ui-danger) 18%, var(--background));
+  border: 1px solid color-mix(in srgb, var(--ui-danger) 50%, transparent);
+}
+
+.assistant-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.assistant-result > p {
+  margin: 0;
+}
+
+.assistant-code {
+  margin: 0;
+  padding: 10px;
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius);
+  background: var(--background);
+  font-family: var(--font-code);
+  font-size: 0.85rem;
+  white-space: pre;
+}

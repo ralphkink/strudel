@@ -4,6 +4,7 @@ import { COMMANDS, matchesShortcut, type CommandId } from '../core/commands';
 import type { Example } from '../core/examples';
 import type { LibraryItem } from '../core/library';
 import { AccountPanel } from './components/AccountPanel';
+import { AssistantPanel } from './components/AssistantPanel';
 import { CommandPalette } from './components/CommandPalette';
 import { Confirm, type ConfirmRequest } from './components/Confirm';
 import { EditBar } from './components/EditBar';
@@ -20,11 +21,12 @@ import { TopBar } from './components/TopBar';
 import { useController, useStore } from './context';
 import { useInputCapabilities, useKeyboardInset } from './hooks/useMedia';
 
-type Panel = 'library' | 'examples' | 'settings' | 'help' | 'log' | 'account';
+type Panel = 'library' | 'examples' | 'assistant' | 'settings' | 'help' | 'log' | 'account';
 
 const PANEL_TITLES: Record<Panel, string> = {
   library: 'Library',
   examples: 'Examples',
+  assistant: 'AI assistant',
   settings: 'Settings',
   help: 'Help',
   log: 'Console',
@@ -150,6 +152,9 @@ export function App() {
         case 'examples':
           togglePanel('examples');
           break;
+        case 'assistant':
+          togglePanel('assistant');
+          break;
         case 'settings':
           togglePanel('settings');
           break;
@@ -227,6 +232,7 @@ export function App() {
         onSave={save}
         onLibrary={() => togglePanel('library')}
         onAccount={() => togglePanel('account')}
+        onAssistant={() => togglePanel('assistant')}
         onMenu={() => setPalette(true)}
         showShortcuts={showShortcuts}
       />
@@ -258,6 +264,7 @@ export function App() {
             />
           )}
           {panel === 'examples' && <ExamplesPanel onLoad={loadExample} />}
+          {panel === 'assistant' && <AssistantPanel onSignIn={() => setPanel('account')} onApplied={closePanel} />}
           {panel === 'settings' && <SettingsPanel />}
           {panel === 'help' && <HelpPanel showShortcuts={showShortcuts} />}
           {panel === 'log' && <LogPanel />}

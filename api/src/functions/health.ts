@@ -1,6 +1,7 @@
 import { app } from '@azure/functions';
 import { cosmosStatus, isConfigured, itemsContainer } from '../cosmos';
 import { json } from '../http';
+import { isAiConfigured } from '../assistant';
 
 declare const __COMMIT__: string;
 
@@ -28,6 +29,6 @@ app.http('health', {
       }
     }
     const ok = database === 'ok';
-    return json(ok ? 200 : 503, { ok, app: 'strudel', commit: __COMMIT__, database });
+    return json(ok ? 200 : 503, { ok, app: 'strudel', commit: __COMMIT__, database, ai: isAiConfigured() ? 'configured' : 'unconfigured' });
   },
 });

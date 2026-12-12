@@ -4,6 +4,7 @@
   },
   "routes": [
     { "route": "/api/items*", "allowedRoles": ["authenticated"] },
+    { "route": "/api/ai/*", "allowedRoles": ["authenticated"] },
     { "route": "/.auth/login/twitter", "statusCode": 404 },
     { "route": "/.auth/login/apple", "statusCode": 404 },
     { "route": "/.auth/login/facebook", "statusCode": 404 },

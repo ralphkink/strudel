@@ -68,7 +68,7 @@ async function putItem(request: HttpRequest, context: InvocationContext): Promis
     if (!existing) {
       const { resources } = await container.items
         .query<number>(
-          { query: 'SELECT VALUE COUNT(1) FROM c WHERE c.ownerId = @owner', parameters: [{ name: '@owner', value: ownerId }] },
+          { query: 'SELECT VALUE COUNT(1) FROM c WHERE c.ownerId = @owner AND c.docType = "item"', parameters: [{ name: '@owner', value: ownerId }] },
           { partitionKey: ownerId },
         )
         .fetchAll();

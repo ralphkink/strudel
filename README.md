@@ -18,6 +18,9 @@ Live: https://strudel.ralphkink.com · Managed by `ralphkink/agent-platform` (pr
   - Long-press on icon buttons shows their names (hover tooltips on pointer devices).
 - Library of snippets, works and setups. Saved locally first (offline cache), synced to the account when signed in,
   with conflict detection across devices. A setup runs before the patterns, e.g. to load samples.
+- AI assistant (signed-in users): writes a new pattern or changes the current code from a short description. The
+  browser calls `/api/ai/assist`; only the API calls the OpenAI Responses API, so the key never reaches the browser.
+  The suggestion is shown first and replaces the editor code only on request (Undo restores the previous code).
 - Sign-in with GitHub or Microsoft (Azure Static Web Apps built-in authentication).
 - Code links: the code travels in the URL fragment, compatible with strudel.cc links. Nothing is uploaded.
 
@@ -49,7 +52,22 @@ API (all require sign-in, enforced by `staticwebapp.config.json` and again in th
 | `GET` | `/api/items/{id}` | Read an item |
 | `PUT` | `/api/items/{id}` | Create or update (client-generated UUID) |
 | `DELETE` | `/api/items/{id}` | Delete |
-| `GET` | `/api/health` | Public health check (release commit, database reachability) |
+| `POST` | `/api/ai/assist` | AI assistant: `{ prompt, code }` → `{ code, explanation, remainingToday }` |
+| `GET` | `/api/health` | Public health check (release commit, database reachability, whether the AI key is set) |
+
+### AI assistant settings
+
+| Setting | Source | Default |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | Repository secret `OPENAI_API_KEY`, written to the Static Web App settings by `deploy.yml` | none (assistant disabled) |
+| `OPENAI_MODEL` | Repository variable `OPENAI_MODEL` (optional) | `gpt-6.2-sol` |
+| `OPENAI_REASONING_EFFORT`, `OPENAI_MAX_OUTPUT_TOKENS` | App setting (optional) | `low`, `6000` |
+| `AI_LIMIT_PER_MINUTE`, `AI_LIMIT_PER_DAY` | App setting (optional) | `5`, `50` per account |
+
+Usage is counted per account in one Cosmos DB document (`id: "ai-usage"`, `docType: "ai-usage"`). Requests are sent
+with `store: false` and a hashed account id as `safety_identifier`. The OpenAI call is aborted after 38 seconds to stay
+below the 45-second limit of managed functions; the answer is returned in one piece (no streaming). Answers are short, and
+the structured result (code plus explanation) can only be applied once it is complete.
 
 ## Development
 
