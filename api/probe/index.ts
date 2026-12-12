@@ -9,14 +9,17 @@ app.http('stream-probe', {
   route: 'stream-probe',
   methods: ['GET'],
   authLevel: 'anonymous',
-  handler: async () => {
+  handler: async (request) => {
+    // ?count=&interval= (ms) allow a long run, to see whether the ~45 s limit of managed functions ends a stream.
+    const count = Math.min(Math.max(Number(request.query.get('count')) || 6, 1), 60);
+    const interval = Math.min(Math.max(Number(request.query.get('interval')) || 1500, 100), 10_000);
     const encoder = new TextEncoder();
     const started = Date.now();
     const body = new ReadableStream<Uint8Array>({
       async start(controller) {
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < count; i++) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ i, serverMs: Date.now() - started })}\n\n`));
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+          await new Promise((resolve) => setTimeout(resolve, interval));
         }
         controller.close();
       },
