@@ -9,7 +9,7 @@ describe('parsePrincipal', () => {
   it('reads an authenticated principal', () => {
     expect(
       parsePrincipal(principal({ identityProvider: 'github', userId: 'abc', userDetails: 'me', userRoles: ['anonymous', 'authenticated'] })),
-    ).toEqual({ identityProvider: 'github', userId: 'abc', userRoles: ['anonymous', 'authenticated'] });
+    ).toEqual({ identityProvider: 'github', userId: 'abc', userRoles: ['anonymous', 'authenticated'], userDetails: 'me' });
   });
 
   it('rejects missing, malformed or anonymous principals', () => {

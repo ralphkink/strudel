@@ -1,11 +1,30 @@
 import { PROVIDERS, providerLabel } from '../../core/auth';
 import { useController, useStore } from '../context';
+import { AdminPanel } from './AdminPanel';
 
 export function AccountPanel() {
   const controller = useController();
-  const { user, authChecked } = useStore(controller.store);
+  const { user, authChecked, deniedUser, deniedReason, admin } = useStore(controller.store);
 
   if (!authChecked) return <p className="empty">Checking sign-in…</p>;
+
+  if (deniedUser) {
+    return (
+      <div className="account form">
+        <p>
+          Signed in with {providerLabel(deniedUser.provider)} as <strong>{deniedUser.name}</strong>.
+        </p>
+        <p className="assistant-error" role="status">
+          {deniedReason === 'removed'
+            ? 'This account has been removed from Strudel Studio. The library and the AI assistant are not available.'
+            : 'This account is not approved for Strudel Studio yet. Ask the administrator to add it. Until then, your work stays on this device.'}
+        </p>
+        <button type="button" className="button" onClick={() => controller.signOut()}>
+          Sign out
+        </button>
+      </div>
+    );
+  }
 
   if (user) {
     return (
@@ -19,6 +38,7 @@ export function AccountPanel() {
         <button type="button" className="button" onClick={() => controller.signOut()}>
           Sign out
         </button>
+        {admin && <AdminPanel />}
       </div>
     );
   }

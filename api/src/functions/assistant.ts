@@ -1,8 +1,9 @@
 import { app, type HttpRequest, type HttpResponseInit, type InvocationContext } from '@azure/functions';
-import { SseParser, type AssistEvent } from '../../../shared/ai';
+import { SseParser, type AssistEvent, type CreditsInfo } from '../../../shared/ai';
 import {
   AI_LIMITS,
   buildOpenAiRequest,
+  creditsLeftToday,
   decideUsage,
   parseAssistBody,
   rateLimits,
@@ -12,8 +13,8 @@ import {
   type UsageDoc,
 } from '../assistant';
 import { cosmosStatus, itemsContainer } from '../cosmos';
-import { error } from '../http';
-import { ownerOf, parsePrincipal } from '../logic';
+import { error, json } from '../http';
+import { isAccess, requireAccess } from '../access';
 
 const OPENAI_URL = 'https://api.openai.com/v1/responses';
 /**
@@ -25,18 +26,22 @@ const HEARTBEAT_MS = 10_000;
 
 type UsageOutcome = { ok: true; creditsLeft: number } | { ok: false; response: HttpResponseInit };
 
+async function readUsage(ownerId: string): Promise<UsageDoc | null> {
+  try {
+    const { resource } = await itemsContainer().item(USAGE_ID, ownerId).read<UsageDoc>();
+    return resource && resource.docType === 'ai-usage' ? resource : null;
+  } catch (err) {
+    if (cosmosStatus(err) === 404) return null;
+    throw err;
+  }
+}
+
 /** Charges the request's credits. Retries when another request updated the counter at the same time. */
 async function chargeUsage(ownerId: string, credits: number): Promise<UsageOutcome> {
   const container = itemsContainer();
   const limits = rateLimits();
   for (let attempt = 0; attempt < 4; attempt++) {
-    let existing: UsageDoc | null = null;
-    try {
-      const { resource } = await container.item(USAGE_ID, ownerId).read<UsageDoc>();
-      existing = resource && resource.docType === 'ai-usage' ? resource : null;
-    } catch (err) {
-      if (cosmosStatus(err) !== 404) throw err;
-    }
+    const existing = await readUsage(ownerId);
     const decision = decideUsage({ ownerId, existing, now: new Date(), limits, credits });
     if (!decision.allowed) {
       const response = error(429, decision.message, { retryAfterSeconds: decision.retryAfterSeconds, creditsLeft: decision.creditsLeft });
@@ -76,9 +81,9 @@ function isSummaryRefusal(status: number, body: unknown): boolean {
 }
 
 async function assist(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-  const principal = parsePrincipal(request.headers.get('x-ms-client-principal'));
-  if (!principal) return error(401, 'Sign in to use the assistant.');
-  const ownerId = ownerOf(principal);
+  const access = await requireAccess(request, 'Sign in to use the assistant.');
+  if (!isAccess(access)) return access;
+  const { ownerId } = access;
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return error(503, 'The assistant is not configured.');
 
@@ -200,5 +205,33 @@ async function assist(request: HttpRequest, context: InvocationContext): Promise
     },
   };
 }
+
+/** GET: the caller's credits. POST .../reset: an admin resets their own credits for today. */
+async function credits(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
+  const access = await requireAccess(request, 'Sign in to use the assistant.');
+  if (!isAccess(access)) return access;
+  const { ownerId, admin: canReset } = access;
+  const limits = rateLimits();
+  const reset = request.method === 'POST';
+  if (reset && !canReset) return error(403, 'Only administrators can reset credits.');
+  try {
+    if (reset) {
+      const now = new Date();
+      const existing = await readUsage(ownerId);
+      const doc: UsageDoc = { id: USAGE_ID, ownerId, docType: 'ai-usage', day: now.toISOString().slice(0, 10), used: 0, recent: existing?.recent ?? [] };
+      await itemsContainer().items.upsert(doc);
+      context.log('ai.credits reset by admin');
+      return json(200, { creditsLeft: limits.creditsPerDay, creditsPerDay: limits.creditsPerDay, canReset } satisfies CreditsInfo);
+    }
+    const creditsLeft = creditsLeftToday(await readUsage(ownerId), new Date(), limits);
+    return json(200, { creditsLeft, creditsPerDay: limits.creditsPerDay, canReset } satisfies CreditsInfo);
+  } catch (err) {
+    context.error('ai.credits failed', cosmosStatus(err));
+    return error(503, 'The assistant is not available right now. Try again later.');
+  }
+}
+
+app.http('ai-credits', { route: 'ai/credits', methods: ['GET'], authLevel: 'anonymous', handler: credits });
+app.http('ai-credits-reset', { route: 'ai/credits/reset', methods: ['POST'], authLevel: 'anonymous', handler: credits });
 
 app.http('ai-assist', { route: 'ai/assist', methods: ['POST'], authLevel: 'anonymous', handler: assist });

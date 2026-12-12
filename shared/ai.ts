@@ -10,6 +10,7 @@ export interface AiModel {
 
 export const AI_MODELS: readonly AiModel[] = [
   { id: 'gpt-6-luna', label: 'Luna', description: 'fast', credits: 1 },
+  { id: 'gpt-6.1-terra', label: 'Terra', description: 'efficient', credits: 1 },
   { id: 'gpt-6.2-sol', label: 'Sol', description: 'balanced', credits: 2 },
   { id: 'gpt-6.3-astra', label: 'Astra', description: 'strongest', credits: 6 },
 ];
@@ -71,6 +72,14 @@ export function partialJsonString(text: string, field: string): string | null {
     i += 1;
   }
   return out;
+}
+
+/** GET /api/ai/credits and POST /api/ai/credits/reset. */
+export interface CreditsInfo {
+  creditsLeft: number;
+  creditsPerDay: number;
+  /** True for admin accounts, which may reset their own daily credits. */
+  canReset: boolean;
 }
 
 /** Events the API streams to the browser (server-sent events, JSON in `data:`). */

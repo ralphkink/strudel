@@ -1,15 +1,11 @@
 import { app, type HttpRequest, type HttpResponseInit, type InvocationContext } from '@azure/functions';
 import { cosmosStatus, itemsContainer } from '../cosmos';
 import { error, json, noContent } from '../http';
-import { decidePut, isValidId, MAX_BODY_CHARS, ownerOf, parsePrincipal, parsePutBody, toItem, type StoredItem } from '../logic';
+import { isAccess, requireAccess } from '../access';
+import { decidePut, isValidId, MAX_BODY_CHARS, parsePutBody, toItem, type StoredItem } from '../logic';
 
 /** Upper bound of items per account, to keep the free database tier predictable. */
 const MAX_ITEMS_PER_OWNER = 2000;
-
-function owner(request: HttpRequest): string | null {
-  const principal = parsePrincipal(request.headers.get('x-ms-client-principal'));
-  return principal ? ownerOf(principal) : null;
-}
 
 async function readOwned(id: string, ownerId: string): Promise<StoredItem | null> {
   const { resource } = await itemsContainer().item(id, ownerId).read<StoredItem>();
@@ -18,8 +14,9 @@ async function readOwned(id: string, ownerId: string): Promise<StoredItem | null
 }
 
 async function list(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-  const ownerId = owner(request);
-  if (!ownerId) return error(401, 'Sign in to use your library.');
+  const access = await requireAccess(request);
+  if (!isAccess(access)) return access;
+  const ownerId = access.ownerId;
   try {
     const { resources } = await itemsContainer()
       .items.query<StoredItem>(
@@ -39,8 +36,9 @@ async function list(request: HttpRequest, context: InvocationContext): Promise<H
 }
 
 async function getItem(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-  const ownerId = owner(request);
-  if (!ownerId) return error(401, 'Sign in to use your library.');
+  const access = await requireAccess(request);
+  if (!isAccess(access)) return access;
+  const ownerId = access.ownerId;
   const id = request.params.id;
   if (!isValidId(id)) return error(400, 'Invalid item id.');
   try {
@@ -53,8 +51,9 @@ async function getItem(request: HttpRequest, context: InvocationContext): Promis
 }
 
 async function putItem(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-  const ownerId = owner(request);
-  if (!ownerId) return error(401, 'Sign in to use your library.');
+  const access = await requireAccess(request);
+  if (!isAccess(access)) return access;
+  const ownerId = access.ownerId;
   const id = request.params.id;
   if (!isValidId(id)) return error(400, 'Invalid item id.');
   const length = Number(request.headers.get('content-length') ?? 0);
@@ -101,8 +100,9 @@ async function putItem(request: HttpRequest, context: InvocationContext): Promis
 }
 
 async function deleteItem(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-  const ownerId = owner(request);
-  if (!ownerId) return error(401, 'Sign in to use your library.');
+  const access = await requireAccess(request);
+  if (!isAccess(access)) return access;
+  const ownerId = access.ownerId;
   const id = request.params.id;
   if (!isValidId(id)) return error(400, 'Invalid item id.');
   try {

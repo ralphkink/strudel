@@ -15,9 +15,9 @@ import { useController, useStore } from '../context';
 type Mode = 'edit' | 'new';
 
 /** Asks the AI assistant (through the app's API) to write or change the pattern. Requires sign-in. */
-export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; onApplied: () => void }) {
+export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
   const controller = useController();
-  const { user, authChecked } = useStore(controller.store);
+  const { user, authChecked, deniedUser } = useStore(controller.store);
   const settings = useStore(controller.settings);
   const model = findModel(settings.aiModel) ?? findModel(DEFAULT_AI_MODEL)!;
   const effort = settings.aiEffort;
@@ -30,11 +30,34 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
   const [reasoning, setReasoning] = useState('');
   const [output, setOutput] = useState('');
   const [creditsLeft, setCreditsLeft] = useState<number | null>(null);
+  const [canReset, setCanReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => () => abort.current?.abort(), []);
 
+  // Credits left today, and whether this account may reset them (decided by the API).
+  useEffect(() => {
+    if (!user) return;
+    let current = true;
+    controller.assistant
+      .credits()
+      .then((info) => {
+        if (!current) return;
+        setCreditsLeft(info.creditsLeft);
+        setCanReset(info.canReset);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [controller, user]);
+
   if (!authChecked) return <p className="empty">Checking sign-in…</p>;
+
+  if (!user && deniedUser) {
+    return <p className="assistant-error">This account is not approved for the AI assistant. See Account for details.</p>;
+  }
 
   if (!user) {
     return (
@@ -43,9 +66,6 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
         <button type="button" className="button primary" onClick={onSignIn}>
           Sign in
         </button>
-        <p className="fine-print">
-          Requests are processed by OpenAI. See the <a href="/datenschutz.html">privacy policy</a>.
-        </p>
       </div>
     );
   }
@@ -87,11 +107,25 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
     }
   };
 
+  const resetCredits = async () => {
+    setResetting(true);
+    try {
+      const info = await controller.assistant.resetCredits();
+      setCreditsLeft(info.creditsLeft);
+      setFailure(null);
+      controller.notify(`Credits reset to ${info.creditsLeft}.`, 'success');
+    } catch (err) {
+      controller.notify(err instanceof Error ? err.message : 'Resetting the credits failed.', 'error');
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const apply = () => {
     if (!result) return;
     controller.applyGeneratedCode(result.code);
     controller.notify('Code replaced. Undo restores the previous version.', 'success');
-    onApplied();
+    setResult(null);
   };
 
   return (
@@ -164,6 +198,11 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
             {credits} {credits === 1 ? 'credit' : 'credits'}
             {creditsLeft !== null && ` · ${creditsLeft} left today`}
           </span>
+          {canReset && (
+            <button type="button" className="link-button" onClick={() => void resetCredits()} disabled={resetting}>
+              {resetting ? 'Resetting…' : 'Reset credits'}
+            </button>
+          )}
         </div>
       </form>
 
@@ -191,11 +230,6 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
           </div>
         </section>
       )}
-
-      <p className="fine-print">
-        Your request and, in “Change current code”, the code in the editor are sent to OpenAI to generate the answer. Check
-        the result before you play it. See the <a href="/datenschutz.html">privacy policy</a>.
-      </p>
     </div>
   );
 }

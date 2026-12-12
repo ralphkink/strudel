@@ -3,6 +3,7 @@
 
 import type { ItemKind } from '../../shared/model';
 import { createItemsApi, type ItemsApi } from './api';
+import { createAccountApi, type AccountApi } from './account';
 import { createAssistantApi, type AssistantApi } from './assistant';
 import { fetchUser, loginUrl, logoutUrl, type IdentityProvider, type User } from './auth';
 import { codeLink, decodeCode } from './codelink';
@@ -30,7 +31,14 @@ export interface Notice {
 }
 
 export interface AppState {
+  /** The signed-in account, once the API has approved it (allow-list). */
   user: User | null;
+  /** A signed-in account that is not on the allow-list. Account features stay off for it. */
+  deniedUser: User | null;
+  /** Why deniedUser is denied. */
+  deniedReason: 'not approved' | 'removed' | null;
+  /** True when the signed-in account is the administrator. */
+  admin: boolean;
   authChecked: boolean;
   doc: OpenDocument;
   notice: Notice | null;
@@ -60,14 +68,16 @@ export class AppController {
   readonly engine = new Engine();
   readonly library: Library;
   readonly assistant: AssistantApi;
+  readonly account: AccountApi;
   readonly settings: Store<Settings>;
   readonly store: Store<AppState>;
   private readonly storage: KeyValueStorage;
   private draftTimer: ReturnType<typeof setTimeout> | null = null;
   private noticeId = 0;
 
-  constructor(options: { storage?: KeyValueStorage; api?: ItemsApi; assistant?: AssistantApi } = {}) {
+  constructor(options: { storage?: KeyValueStorage; api?: ItemsApi; assistant?: AssistantApi; account?: AccountApi } = {}) {
     this.storage = options.storage ?? browserStorage();
+    this.account = options.account ?? createAccountApi();
     this.assistant = options.assistant ?? createAssistantApi();
     this.library = new Library({ storage: this.storage, api: options.api ?? createItemsApi() });
     this.settings = createSettingsStore(this.storage);
@@ -75,6 +85,9 @@ export class AppController {
     const doc = draft?.doc ? { ...UNTITLED, ...draft.doc } : UNTITLED;
     this.store = new Store<AppState>({
       user: null,
+      deniedUser: null,
+      deniedReason: null,
+      admin: false,
       authChecked: false,
       doc: { ...doc, modified: typeof draft?.code === 'string' ? isModified(doc, draft.code) : false },
       notice: null,
@@ -141,8 +154,18 @@ export class AppController {
 
   async refreshUser(): Promise<void> {
     const user = await fetchUser();
-    this.store.set({ user, authChecked: true });
-    await this.library.setAccount(user?.id ?? null);
+    // The API decides whether the account may use the account features. When it cannot answer (for example
+    // offline), the account is kept: the API refuses requests of accounts that are not approved anyway.
+    const access = user ? await this.account.access() : null;
+    const denied = Boolean(user && access && !access.allowed);
+    this.store.set({
+      user: denied ? null : user,
+      deniedUser: denied ? user : null,
+      deniedReason: denied ? (access?.removed ? 'removed' : 'not approved') : null,
+      admin: Boolean(access?.admin),
+      authChecked: true,
+    });
+    await this.library.setAccount(denied ? null : (user?.id ?? null));
   }
 
   signIn(provider: IdentityProvider): void {

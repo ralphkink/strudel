@@ -1,21 +1,24 @@
 import { KIND_LABELS } from '../../../shared/model';
 import { formatShortcut } from '../../core/commands';
 import { useController, useStore } from '../context';
+import type { DockTab } from './Dock';
 import { IconButton } from './IconButton';
 
 export function TopBar({
   onSave,
   onLibrary,
   onAccount,
-  onAssistant,
-  onMenu,
+  dockTabs,
+  activeDock,
+  onDock,
   showShortcuts,
 }: {
   onSave: () => void;
   onLibrary: () => void;
   onAccount: () => void;
-  onAssistant: () => void;
-  onMenu: () => void;
+  dockTabs: DockTab[];
+  activeDock: string | null;
+  onDock: (id: string) => void;
   showShortcuts: boolean;
 }) {
   const controller = useController();
@@ -70,14 +73,27 @@ export function TopBar({
       <nav className="tools" aria-label="Tools">
         <IconButton icon="save" label="Save" shortcut={key('Mod+S')} onClick={onSave} showLabel className="optional-label" />
         <IconButton icon="library" label="Library" shortcut={key('Mod+O')} onClick={onLibrary} showLabel className="optional-label" />
-        <IconButton icon="sparkle" label="AI assistant" onClick={onAssistant} className="assistant-button" />
         <IconButton
           icon="user"
           label={user ? `Account: ${user.name}` : 'Sign in'}
           onClick={onAccount}
           className={user ? 'signed-in' : ''}
         />
-        <IconButton icon="menu" label="Menu and commands" shortcut={key('Mod+K')} onClick={onMenu} />
+      </nav>
+
+      {/* Toggles for the panels that open in the dock, set apart from the actions. */}
+      <nav className="dock-toggles" aria-label="Panels">
+        {dockTabs.map((tab) => (
+          <IconButton
+            key={tab.id}
+            icon={tab.icon}
+            label={tab.label}
+            shortcut={tab.id === 'commands' ? key('Mod+K') : undefined}
+            onClick={() => onDock(tab.id)}
+            pressed={activeDock === tab.id}
+            className={`dock-toggle ${activeDock === tab.id ? 'is-active' : ''}`}
+          />
+        ))}
       </nav>
     </header>
   );

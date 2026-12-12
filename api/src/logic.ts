@@ -6,6 +6,8 @@ export interface Principal {
   identityProvider: string;
   userId: string;
   userRoles: string[];
+  /** GitHub user name or Microsoft account e-mail, as reported by Static Web Apps. */
+  userDetails?: string;
 }
 
 /**
@@ -21,7 +23,9 @@ export function parsePrincipal(header: string | null | undefined): Principal | n
     }
     const roles = Array.isArray(json.userRoles) ? json.userRoles.filter((r): r is string => typeof r === 'string') : [];
     if (!roles.includes('authenticated')) return null;
-    return { identityProvider: json.identityProvider, userId: json.userId, userRoles: roles };
+    const principal: Principal = { identityProvider: json.identityProvider, userId: json.userId, userRoles: roles };
+    if (typeof json.userDetails === 'string' && json.userDetails) principal.userDetails = json.userDetails;
+    return principal;
   } catch {
     return null;
   }

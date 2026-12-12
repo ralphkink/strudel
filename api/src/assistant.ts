@@ -265,3 +265,9 @@ export function translateOpenAiEvent(event: unknown, creditsLeft: number): Assis
       return null;
   }
 }
+
+/** Credits left today from a stored usage document. */
+export function creditsLeftToday(existing: UsageDoc | null, now: Date, limits: RateLimits): number {
+  const used = existing && existing.day === now.toISOString().slice(0, 10) ? (existing.used ?? 0) : 0;
+  return Math.max(0, limits.creditsPerDay - used);
+}
