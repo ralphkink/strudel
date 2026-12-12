@@ -18,9 +18,10 @@ Live: https://strudel.ralphkink.com · Managed by `ralphkink/agent-platform` (pr
   - Long-press on icon buttons shows their names (hover tooltips on pointer devices).
 - Library of snippets, works and setups. Saved locally first (offline cache), synced to the account when signed in,
   with conflict detection across devices. A setup runs before the patterns, e.g. to load samples.
-- AI assistant (signed-in users): writes a new pattern or changes the current code from a short description. The
-  browser calls `/api/ai/assist`; only the API calls the OpenAI Responses API, so the key never reaches the browser.
-  The suggestion is shown first and replaces the editor code only on request (Undo restores the previous code).
+- AI assistant (signed-in users): writes a new pattern or changes the current code from a short description, with a
+  choice of model and reasoning effort. The browser calls `/api/ai/assist`; only the API calls the OpenAI Responses API,
+  so the key never reaches the browser. Progress streams live: the reasoning summary, then the answer as it is
+  written. The suggestion replaces the editor code only on request (Undo restores the previous code).
 - Sign-in with GitHub or Microsoft (Azure Static Web Apps built-in authentication).
 - Code links: the code travels in the URL fragment, compatible with strudel.cc links. Nothing is uploaded.
 
@@ -52,22 +53,35 @@ API (all require sign-in, enforced by `staticwebapp.config.json` and again in th
 | `GET` | `/api/items/{id}` | Read an item |
 | `PUT` | `/api/items/{id}` | Create or update (client-generated UUID) |
 | `DELETE` | `/api/items/{id}` | Delete |
-| `POST` | `/api/ai/assist` | AI assistant: `{ prompt, code }` → `{ code, explanation, remainingToday }` |
+| `POST` | `/api/ai/assist` | AI assistant: `{ prompt, code, model, effort }` → server-sent events (`reasoning`, `output`, then `result` or `error`) |
 | `GET` | `/api/health` | Public health check (release commit, database reachability, whether the AI key is set) |
 
-### AI assistant settings
+### AI assistant
+
+Models and efforts are an allow-list in `shared/ai.ts`, used by the UI and enforced by the API:
+
+| Model | Credits per request (low / medium / high effort) |
+| --- | --- |
+| `gpt-6-luna` (Luna, fast, lowest cost) | 1 / 2 / 4 |
+| `gpt-6.2-sol` (Sol, balanced, default) | 2 / 4 / 8 |
+| `gpt-6.3-astra` (Astra, strongest) | 6 / 12 / 24 |
+
+Each account has 100 credits per UTC day and at most 5 requests per minute. Usage is stored in one Cosmos DB document
+per account (`id: "ai-usage"`, `docType: "ai-usage"`). Requests are sent with `store: false`, a hashed account id as
+`safety_identifier`, and reasoning summaries (`summary: "auto"`); if OpenAI refuses summaries, the API retries without
+them.
+
+The API streams with `enableHttpStream` (Azure Functions Node.js v4). `.github/workflows/stream-probe.yml` verified on a
+staging environment that the Static Web Apps proxy passes managed-function streams through live and does not end a
+70-second stream at the usual ~45-second limit. The API ends a request after 120 seconds and sends a keep-alive comment
+every 10 seconds. On each deployment, `scripts/check-openai-models.mjs` sends one minimal request per allowed model and
+reports models that fail as warnings.
 
 | Setting | Source | Default |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | Repository secret `OPENAI_API_KEY`, written to the Static Web App settings by `deploy.yml` | none (assistant disabled) |
-| `OPENAI_MODEL` | Repository variable `OPENAI_MODEL` (optional) | `gpt-6.2-sol` |
-| `OPENAI_REASONING_EFFORT`, `OPENAI_MAX_OUTPUT_TOKENS` | App setting (optional) | `low`, `6000` |
-| `AI_LIMIT_PER_MINUTE`, `AI_LIMIT_PER_DAY` | App setting (optional) | `5`, `50` per account |
-
-Usage is counted per account in one Cosmos DB document (`id: "ai-usage"`, `docType: "ai-usage"`). Requests are sent
-with `store: false` and a hashed account id as `safety_identifier`. The OpenAI call is aborted after 38 seconds to stay
-below the 45-second limit of managed functions; the answer is returned in one piece (no streaming). Answers are short, and
-the structured result (code plus explanation) can only be applied once it is complete.
+| `AI_CREDITS_PER_DAY`, `AI_LIMIT_PER_MINUTE` | App setting (optional) | `100`, `5` per account |
+| `AI_TIMEOUT_MS` | App setting (optional) | `120000` |
 
 ## Development
 

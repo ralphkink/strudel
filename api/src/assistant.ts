@@ -2,6 +2,17 @@
 // The browser sends a prompt and the current code to /api/ai/assist; only the API talks to OpenAI.
 
 import { createHash } from 'node:crypto';
+import {
+  DEFAULT_AI_EFFORT,
+  DEFAULT_AI_MODEL,
+  DEFAULT_DAILY_CREDITS,
+  EFFORT_MAX_OUTPUT_TOKENS,
+  findModel,
+  isEffort,
+  requestCredits,
+  type AiEffort,
+  type AssistEvent,
+} from '../../shared/ai';
 import type { Validation } from '../../shared/model';
 
 export const AI_LIMITS = {
@@ -15,6 +26,10 @@ export interface AssistRequest {
   prompt: string;
   /** The code to change. Empty to write a new pattern. */
   code: string;
+  model: string;
+  effort: AiEffort;
+  /** Credits this request costs against the daily budget. */
+  credits: number;
 }
 
 export interface AssistResult {
@@ -31,14 +46,26 @@ export function parseAssistBody(text: string): Validation<AssistRequest> {
     return { ok: false, error: 'The request body must be valid JSON.' };
   }
   if (typeof body !== 'object' || body === null) return { ok: false, error: 'The request body must be an object.' };
-  const { prompt, code } = body as { prompt?: unknown; code?: unknown };
+  const { prompt, code, model: modelId, effort: effortValue } = body as {
+    prompt?: unknown;
+    code?: unknown;
+    model?: unknown;
+    effort?: unknown;
+  };
   if (typeof prompt !== 'string' || !prompt.trim()) return { ok: false, error: 'Describe what the assistant should do.' };
   if (prompt.length > AI_LIMITS.prompt) return { ok: false, error: `The request is limited to ${AI_LIMITS.prompt} characters.` };
   if (code !== undefined && typeof code !== 'string') return { ok: false, error: 'code must be a string.' };
   if ((code ?? '').length > AI_LIMITS.code) {
     return { ok: false, error: `The code is too long for the assistant (limit ${AI_LIMITS.code} characters).` };
   }
-  return { ok: true, value: { prompt: prompt.trim(), code: code ?? '' } };
+  const model = findModel(modelId ?? DEFAULT_AI_MODEL);
+  if (!model) return { ok: false, error: 'This model is not available.' };
+  const effort = effortValue ?? DEFAULT_AI_EFFORT;
+  if (!isEffort(effort)) return { ok: false, error: 'This effort level is not available.' };
+  return {
+    ok: true,
+    value: { prompt: prompt.trim(), code: code ?? '', model: model.id, effort, credits: requestCredits(model, effort) },
+  };
 }
 
 export const INSTRUCTIONS = `You are the coding assistant of Strudel Studio, a live-coding music editor that runs Strudel (the JavaScript port of TidalCycles) in the browser.
@@ -59,37 +86,27 @@ export function isAiConfigured(): boolean {
   return Boolean(process.env.OPENAI_API_KEY);
 }
 
-export interface OpenAiConfig {
-  model: string;
-  effort: string;
-  maxOutputTokens: number;
-}
-
-export function aiConfig(env: Record<string, string | undefined> = process.env): OpenAiConfig {
-  const max = Number(env.OPENAI_MAX_OUTPUT_TOKENS);
-  return {
-    model: env.OPENAI_MODEL || 'gpt-6.2-sol',
-    effort: env.OPENAI_REASONING_EFFORT || 'low',
-    maxOutputTokens: Number.isInteger(max) && max >= 256 ? max : 6000,
-  };
-}
-
 /** A stable, non-reversible id for OpenAI's abuse detection, so no account id leaves the app. */
 export function safetyIdentifier(ownerId: string): string {
   return createHash('sha256').update(`strudel-studio:${ownerId}`).digest('hex').slice(0, 64);
 }
 
 /** Body of POST https://api.openai.com/v1/responses. */
-export function buildOpenAiRequest(config: OpenAiConfig, request: AssistRequest, ownerId: string): Record<string, unknown> {
+export function buildOpenAiRequest(
+  request: AssistRequest,
+  ownerId: string,
+  options: { stream?: boolean; summary?: boolean } = {},
+): Record<string, unknown> {
   const context = request.code.trim()
     ? `Current code in the editor:\n<code>\n${request.code}\n</code>`
     : 'The editor is empty. Write a new pattern.';
   return {
-    model: config.model,
+    model: request.model,
     instructions: INSTRUCTIONS,
     input: [{ role: 'user', content: `${context}\n\nRequest:\n${request.prompt}` }],
-    reasoning: { effort: config.effort },
-    max_output_tokens: config.maxOutputTokens,
+    reasoning: options.summary === false ? { effort: request.effort } : { effort: request.effort, summary: 'auto' },
+    max_output_tokens: EFFORT_MAX_OUTPUT_TOKENS[request.effort],
+    stream: options.stream ?? false,
     store: false,
     safety_identifier: safetyIdentifier(ownerId),
     text: {
@@ -100,10 +117,10 @@ export function buildOpenAiRequest(config: OpenAiConfig, request: AssistRequest,
         schema: {
           type: 'object',
           properties: {
-            code: { type: 'string', description: 'The complete Strudel code for the editor.' },
             explanation: { type: 'string', description: 'One to three sentences about the change.' },
+            code: { type: 'string', description: 'The complete Strudel code for the editor.' },
           },
-          required: ['code', 'explanation'],
+          required: ['explanation', 'code'],
           additionalProperties: false,
         },
       },
@@ -152,9 +169,10 @@ export interface UsageDoc {
   id: typeof USAGE_ID;
   ownerId: string;
   docType: 'ai-usage';
-  /** UTC day of `count`, "YYYY-MM-DD". */
+  /** UTC day of `used`, "YYYY-MM-DD". */
   day: string;
-  count: number;
+  /** Credits used on `day`. */
+  used: number;
   /** Request times (ms) within the last minute. */
   recent: number[];
   _etag?: string;
@@ -164,7 +182,7 @@ export const USAGE_ID = 'ai-usage';
 
 export interface RateLimits {
   perMinute: number;
-  perDay: number;
+  creditsPerDay: number;
 }
 
 export function rateLimits(env: Record<string, string | undefined> = process.env): RateLimits {
@@ -172,39 +190,78 @@ export function rateLimits(env: Record<string, string | undefined> = process.env
     const n = Number(value);
     return Number.isInteger(n) && n > 0 ? n : fallback;
   };
-  return { perMinute: read(env.AI_LIMIT_PER_MINUTE, 5), perDay: read(env.AI_LIMIT_PER_DAY, 50) };
+  return { perMinute: read(env.AI_LIMIT_PER_MINUTE, 5), creditsPerDay: read(env.AI_CREDITS_PER_DAY, DEFAULT_DAILY_CREDITS) };
 }
 
 export type UsageDecision =
-  | { allowed: true; doc: UsageDoc; remainingToday: number }
-  | { allowed: false; retryAfterSeconds: number; message: string };
+  | { allowed: true; doc: UsageDoc; creditsLeft: number }
+  | { allowed: false; retryAfterSeconds: number; message: string; creditsLeft: number };
 
-/** Counts one request against the user's limits, or refuses it. */
-export function decideUsage(args: { ownerId: string; existing: UsageDoc | null; now: Date; limits: RateLimits }): UsageDecision {
-  const { ownerId, existing, now, limits } = args;
+/** Charges one request's credits against the user's daily budget, or refuses it. */
+export function decideUsage(args: {
+  ownerId: string;
+  existing: UsageDoc | null;
+  now: Date;
+  limits: RateLimits;
+  credits: number;
+}): UsageDecision {
+  const { ownerId, existing, now, limits, credits } = args;
   const day = now.toISOString().slice(0, 10);
   const time = now.getTime();
-  const count = existing && existing.day === day ? existing.count : 0;
+  const used = existing && existing.day === day ? (existing.used ?? 0) : 0;
+  const creditsLeft = Math.max(0, limits.creditsPerDay - used);
   const recent = (existing?.recent ?? []).filter((t) => t > time - 60_000 && t <= time);
-  if (count >= limits.perDay) {
+  if (credits > creditsLeft) {
     const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
     return {
       allowed: false,
+      creditsLeft,
       retryAfterSeconds: Math.ceil((midnight - time) / 1000),
-      message: `You have used all ${limits.perDay} assistant requests for today. The limit resets at midnight UTC.`,
+      message:
+        creditsLeft > 0
+          ? `This request needs ${credits} credits, ${creditsLeft} are left today. Choose a smaller model or a lower effort, or wait until midnight UTC.`
+          : 'You have used all assistant credits for today. They reset at midnight UTC.',
     };
   }
   if (recent.length >= limits.perMinute) {
     const oldest = Math.min(...recent);
     return {
       allowed: false,
+      creditsLeft,
       retryAfterSeconds: Math.max(1, Math.ceil((oldest + 60_000 - time) / 1000)),
       message: 'Too many assistant requests in a short time. Wait a moment and try again.',
     };
   }
   return {
     allowed: true,
-    remainingToday: limits.perDay - count - 1,
-    doc: { id: USAGE_ID, ownerId, docType: 'ai-usage', day, count: count + 1, recent: [...recent, time], _etag: existing?._etag },
+    creditsLeft: creditsLeft - credits,
+    doc: { id: USAGE_ID, ownerId, docType: 'ai-usage', day, used: used + credits, recent: [...recent, time], _etag: existing?._etag },
   };
+}
+
+/**
+ * Maps one OpenAI Responses streaming event to the event for the browser, or null to skip it.
+ * The final result is checked like a non-streamed response.
+ */
+export function translateOpenAiEvent(event: unknown, creditsLeft: number): AssistEvent | null {
+  const e = event as { type?: string; delta?: unknown; response?: unknown; message?: unknown; error?: { message?: unknown } };
+  switch (e?.type) {
+    case 'response.reasoning_summary_text.delta':
+      return typeof e.delta === 'string' ? { type: 'reasoning', delta: e.delta } : null;
+    case 'response.reasoning_summary_part.added':
+      return { type: 'reasoning', delta: '\n\n' };
+    case 'response.output_text.delta':
+      return typeof e.delta === 'string' ? { type: 'output', delta: e.delta } : null;
+    case 'response.completed':
+    case 'response.incomplete': {
+      const result = parseOpenAiResponse(e.response);
+      return result.ok ? { type: 'result', ...result.value, creditsLeft } : { type: 'error', message: result.error };
+    }
+    case 'response.failed':
+      return { type: 'error', message: 'The assistant failed. Try again.' };
+    case 'error':
+      return { type: 'error', message: 'The assistant failed. Try again.' };
+    default:
+      return null;
+  }
 }

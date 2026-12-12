@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../../core/api';
+import {
+  AI_EFFORTS,
+  AI_MODELS,
+  DEFAULT_AI_MODEL,
+  EFFORT_LABELS,
+  findModel,
+  partialJsonString,
+  requestCredits,
+} from '../../../shared/ai';
 import { CODE_LIMIT, PROMPT_LIMIT, type AssistResponse } from '../../core/assistant';
 import { useController, useStore } from '../context';
 
@@ -9,11 +18,18 @@ type Mode = 'edit' | 'new';
 export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; onApplied: () => void }) {
   const controller = useController();
   const { user, authChecked } = useStore(controller.store);
+  const settings = useStore(controller.settings);
+  const model = findModel(settings.aiModel) ?? findModel(DEFAULT_AI_MODEL)!;
+  const effort = settings.aiEffort;
+  const credits = requestCredits(model, effort);
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<Mode>(() => (controller.engine.getCode().trim() ? 'edit' : 'new'));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [result, setResult] = useState<AssistResponse | null>(null);
+  const [reasoning, setReasoning] = useState('');
+  const [output, setOutput] = useState('');
+  const [creditsLeft, setCreditsLeft] = useState<number | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => () => abort.current?.abort(), []);
@@ -48,10 +64,20 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
     setBusy(true);
     setFailure(null);
     setResult(null);
+    setReasoning('');
+    setOutput('');
     try {
-      setResult(await controller.assistant.assist({ prompt: prompt.trim(), code }, request.signal));
+      const answer = await controller.assistant.assist(
+        { prompt: prompt.trim(), code, model: model.id, effort },
+        { onReasoning: (delta) => setReasoning((text) => text + delta), onOutput: (delta) => setOutput((text) => text + delta) },
+        request.signal,
+      );
+      setResult(answer);
+      setCreditsLeft(answer.creditsLeft);
     } catch (err) {
       if (request.signal.aborted) return;
+      const left = err instanceof ApiError ? (err.body as { creditsLeft?: unknown } | undefined)?.creditsLeft : undefined;
+      if (typeof left === 'number') setCreditsLeft(left);
       setFailure(err instanceof ApiError || err instanceof Error ? err.message : 'The assistant failed.');
     } finally {
       if (abort.current === request) {
@@ -82,6 +108,35 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
             </button>
           </div>
         </fieldset>
+        <div className="assistant-options">
+          <label className="field">
+            <span>Model</span>
+            <select value={model.id} onChange={(event) => controller.settings.set({ aiModel: event.target.value })} disabled={busy}>
+              {AI_MODELS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label} ({option.description})
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset className="field">
+            <legend>Effort</legend>
+            <div className="segmented">
+              {AI_EFFORTS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={effort === value ? 'active' : ''}
+                  aria-pressed={effort === value}
+                  disabled={busy}
+                  onClick={() => controller.settings.set({ aiEffort: value })}
+                >
+                  {EFFORT_LABELS[value]}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        </div>
         <label className="field">
           <span>Request</span>
           <textarea
@@ -105,8 +160,14 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
               Cancel
             </button>
           )}
+          <span className="fine-print">
+            {credits} {credits === 1 ? 'credit' : 'credits'}
+            {creditsLeft !== null && ` · ${creditsLeft} left today`}
+          </span>
         </div>
       </form>
+
+      {busy && <Progress reasoning={reasoning} output={output} />}
 
       {failure && (
         <p className="assistant-error" role="alert">
@@ -128,7 +189,6 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
               Discard
             </button>
           </div>
-          <p className="fine-print">{result.remainingToday} requests left today.</p>
         </section>
       )}
 
@@ -137,5 +197,35 @@ export function AssistantPanel({ onSignIn, onApplied }: { onSignIn: () => void; 
         the result before you play it. See the <a href="/datenschutz.html">privacy policy</a>.
       </p>
     </div>
+  );
+}
+
+/** Live view while the assistant works: its reasoning summary, then the answer as it is written. */
+function Progress({ reasoning, output }: { reasoning: string; output: string }) {
+  const explanation = partialJsonString(output, 'explanation');
+  const code = partialJsonString(output, 'code');
+  const thinking = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = thinking.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [reasoning]);
+  return (
+    <section className="assistant-progress" aria-live="polite" aria-label="Progress">
+      <p className="assistant-status">
+        <span className="assistant-spinner" aria-hidden="true" />
+        {code !== null ? 'Writing code…' : explanation !== null ? 'Answering…' : reasoning ? 'Thinking…' : 'Waiting for the assistant…'}
+      </p>
+      {reasoning.trim() && (
+        <div className="assistant-thinking" ref={thinking}>
+          {reasoning.trim()}
+        </div>
+      )}
+      {explanation && <p>{explanation}</p>}
+      {code !== null && (
+        <pre className="assistant-code">
+          <code>{code}</code>
+        </pre>
+      )}
+    </section>
   );
 }

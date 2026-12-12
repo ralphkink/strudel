@@ -1,5 +1,6 @@
 // User preferences, persisted on this device.
 
+import { DEFAULT_AI_EFFORT, DEFAULT_AI_MODEL, type AiEffort } from '../../shared/ai';
 import { Store } from './store';
 import { readJson, writeJson, type KeyValueStorage } from './storage';
 
@@ -21,6 +22,9 @@ export interface Settings {
   touchBar: TouchBarMode;
   /** Id of the library setup that runs before each evaluation, or null. */
   activeSetupId: string | null;
+  /** AI assistant model and reasoning effort. The API accepts only the options in shared/ai.ts. */
+  aiModel: string;
+  aiEffort: AiEffort;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,6 +40,8 @@ export const DEFAULT_SETTINGS: Settings = {
   keybindings: 'codemirror',
   touchBar: 'auto',
   activeSetupId: null,
+  aiModel: DEFAULT_AI_MODEL,
+  aiEffort: DEFAULT_AI_EFFORT,
 };
 
 export const FONT_SIZES = [12, 14, 16, 18, 20, 24, 28] as const;

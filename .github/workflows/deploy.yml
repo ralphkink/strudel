@@ -112,7 +112,6 @@ jobs:
           CONTAINER: ${{ steps.infra.outputs.cosmos_container }}
           # AI assistant. The key is a repository secret; it is only written to the Static Web App's settings.
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
         run: |
           set -euo pipefail
           key=$(az cosmosdb keys list -n "$ACCOUNT" -g "$RG" --type keys --query primaryMasterKey -o tsv)
@@ -125,9 +124,17 @@ jobs:
           else
             echo "::warning::The repository secret OPENAI_API_KEY is not set. The AI assistant stays unavailable."
           fi
-          if [[ -n "$OPENAI_MODEL" ]]; then settings+=("OPENAI_MODEL=$OPENAI_MODEL"); fi
           az staticwebapp appsettings set -n "$SWA_NAME" -g "$RG" --setting-names "${settings[@]}" -o none
           echo "API settings updated for $SWA_NAME." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the allowed OpenAI models
+        # One minimal request per model of shared/ai.ts, straight from the runner, so a retired or unavailable model
+        # shows up here instead of in the app. Costs a fraction of a cent.
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$OPENAI_API_KEY" ]]; then echo "Skipped: no OPENAI_API_KEY."; exit 0; fi
+          node scripts/check-openai-models.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Get the deployment token
         id: token
         run: |
