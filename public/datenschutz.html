@@ -29,6 +29,7 @@
     <ul>
       <li>Strudel Studio ist ohne Anmeldung nutzbar. Ohne Anmeldung bleiben Ihr Code, Ihre Bibliothek und Ihre Einstellungen in Ihrem Browser.</li>
       <li>Wenn Sie sich mit GitHub oder Microsoft anmelden, speichern wir die Inhalte, die Sie sichern, zusammen mit einer Kennung Ihres Kontos.</li>
+      <li>Wenn Sie angemeldet den KI-Assistenten nutzen, senden wir Ihre Anfrage und gegebenenfalls den Code im Editor an OpenAI.</li>
       <li>Wir setzen keine Analyse-, Tracking- oder Werbedienste ein und verkaufen keine Daten.</li>
     </ul>
 
@@ -104,7 +105,38 @@
       Kontos genügt eine E-Mail an die oben genannte Adresse.
     </p>
 
-    <h2>7. Klänge und Samples von GitHub</h2>
+    <h2>7. KI-Assistent (OpenAI)</h2>
+    <p>
+      Angemeldete Nutzerinnen und Nutzer können einen KI-Assistenten verwenden, der Strudel-Code erzeugt oder ändert. Die
+      Nutzung ist freiwillig. Wenn Sie den Assistenten aufrufen, übermittelt unser Server folgende Daten an die OpenAI
+      Ireland Limited, 1st Floor, The Liffey Trust Centre, 117–126 Sheriff Street Upper, Dublin 1, D01 YC43, Irland
+      („OpenAI“):
+    </p>
+    <ul>
+      <li>den Text Ihrer Anfrage,</li>
+      <li>im Modus „Change current code“ den Code, der sich gerade im Editor befindet,</li>
+      <li>eine pseudonyme Kennung (ein nicht umkehrbarer Hashwert Ihrer Kontokennung), die OpenAI zur Erkennung von Missbrauch dient.</li>
+    </ul>
+    <p>
+      Ihre IP-Adresse, Ihr Benutzername, Ihre E-Mail-Adresse und Ihre Kontokennung werden nicht an OpenAI übermittelt;
+      die Anfrage stellt ausschließlich unser Server. Bitte geben Sie in Anfragen und Code keine personenbezogenen Daten
+      ein. Wir weisen OpenAI an, die Antwort nicht zu speichern. Nach Angaben von OpenAI werden über die Programmierschnittstelle
+      übermittelte Daten nicht zum Training von Modellen verwendet und zur Missbrauchserkennung höchstens 30 Tage
+      aufbewahrt. Wir selbst speichern weder Ihre Anfragen noch die Antworten.
+    </p>
+    <p>
+      Um die Kosten zu begrenzen, speichern wir zu Ihrem Konto einen Zähler der Anfragen des laufenden Tages und die
+      Zeitpunkte der Anfragen der letzten Minute. Diese Angaben werden bei jeder Anfrage überschrieben und mit der
+      Löschung Ihres Kontos entfernt.
+    </p>
+    <p>
+      Rechtsgrundlage ist Art. 6 Abs. 1 lit. b DSGVO (Bereitstellung der von Ihnen angeforderten Funktion). Mit OpenAI
+      besteht ein Vertrag zur Auftragsverarbeitung nach Art. 28 DSGVO. Soweit Daten an die OpenAI, L.L.C. in den USA
+      übermittelt werden, erfolgt dies auf Grundlage der EU-Standardvertragsklauseln. Von der KI erzeugte Ergebnisse
+      können fehlerhaft sein; prüfen Sie sie vor der Verwendung.
+    </p>
+
+    <h2>8. Klänge und Samples von GitHub</h2>
     <p>
       Zum Abspielen lädt Ihr Browser Klangdateien und Instrumentenbibliotheken direkt von Servern der GitHub, Inc.
       (raw.githubusercontent.com und github.io). Dabei wird Ihre IP-Adresse an GitHub übermittelt. Ohne diese Dateien
@@ -114,13 +146,13 @@
       Anbietern.
     </p>
 
-    <h2>8. Externe Links</h2>
+    <h2>9. Externe Links</h2>
     <p>
       Die Website verlinkt auf externe Seiten (z. B. strudel.cc und github.com). Daten werden an diese Anbieter erst
       übertragen, wenn Sie einen Link aufrufen.
     </p>
 
-    <h2>9. Ihre Rechte</h2>
+    <h2>10. Ihre Rechte</h2>
     <p>Sie haben im Rahmen der gesetzlichen Voraussetzungen das Recht auf</p>
     <ul>
       <li>Auskunft über Ihre gespeicherten Daten (Art. 15 DSGVO),</li>
@@ -135,16 +167,16 @@
       Datenschutz-Aufsichtsbehörde zu beschweren (Art. 77 DSGVO), insbesondere in dem Mitgliedstaat Ihres Aufenthaltsorts.
     </p>
 
-    <h2>10. Pflicht zur Bereitstellung, automatisierte Entscheidungen</h2>
+    <h2>11. Pflicht zur Bereitstellung, automatisierte Entscheidungen</h2>
     <p>
       Sie sind nicht verpflichtet, personenbezogene Daten bereitzustellen. Ohne Anmeldung ist die Nutzung auf Ihr Gerät
       beschränkt. Eine automatisierte Entscheidungsfindung einschließlich Profiling findet nicht statt.
     </p>
 
-    <h2>11. Datensicherheit</h2>
+    <h2>12. Datensicherheit</h2>
     <p>Die Übertragung zwischen Ihrem Browser und der Website ist durch TLS verschlüsselt.</p>
 
-    <h2>12. Änderungen</h2>
+    <h2>13. Änderungen</h2>
     <p>
       Wir passen diese Datenschutzerklärung an, wenn sich die Funktionen der Website oder die Rechtslage ändern. Es gilt
       die hier veröffentlichte Fassung.
@@ -154,7 +186,10 @@
     <p lang="en">
       Without signing in, your code, library and settings stay in your browser. If you sign in with GitHub or Microsoft, we
       store your provider account id and the items you save, privately, in Azure Cosmos DB; your user name or e-mail address
-      is only shown during the session. Microsoft hosts the site and keeps technical access logs. Sounds are loaded from
+      is only shown during the session. If you use the AI assistant while signed in, your request and, when you ask it to
+      change your pattern, the code in the editor are sent by our server to OpenAI (no IP address or account name; a
+      pseudonymous hash for abuse detection), not stored by us, and kept by OpenAI for at most 30 days for abuse monitoring;
+      we store only a daily request counter for your account. Microsoft hosts the site and keeps technical access logs. Sounds are loaded from
       GitHub, which receives your IP address. There is no analytics, tracking or advertising. Contact the address above to
       exercise your rights under the GDPR.
     </p>

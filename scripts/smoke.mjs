@@ -64,9 +64,10 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 const failures = [];
 
-async function run(name, contextOptions, scenario) {
+async function run(name, contextOptions, scenario, prepare = async () => {}) {
   const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
+  await prepare(page);
   const problems = [];
   page.on('pageerror', (err) => problems.push(`page error: ${err.message}`));
   page.on('console', (msg) => {
@@ -191,6 +192,49 @@ await run('phone', { ...devices['Pixel 7'] }, async (page) => {
   await page.getByRole('dialog', { name: 'Settings' }).waitFor();
   await shot(page, 'phone-settings');
 });
+
+// The AI assistant, signed in, with the API mocked in the browser (no OpenAI call in CI).
+const ASSIST_CODE = '$: s("bd*2, hh*8").bank("RolandTR909")';
+async function mockSignedIn(page) {
+  await page.route('**/.auth/me', (route) =>
+    route.fulfill({
+      json: { clientPrincipal: { identityProvider: 'github', userId: 'smoke', userDetails: 'smoke', userRoles: ['anonymous', 'authenticated'] } },
+    }),
+  );
+  await page.route('**/api/items', (route) => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/ai/assist', async (route) => {
+    const body = route.request().postDataJSON();
+    if (!body?.prompt || typeof body.code !== 'string') return route.fulfill({ status: 400, json: { error: 'bad request' } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return route.fulfill({ json: { code: ASSIST_CODE, explanation: 'Added hi-hats on eighths with a 909 kit.', remainingToday: 49 } });
+  });
+}
+
+for (const [name, options] of [
+  ['assistant-desktop', { viewport: { width: 1280, height: 800 } }],
+  ['assistant-phone', { ...devices['Pixel 7'] }],
+]) {
+  await run(
+    name,
+    options,
+    async (page) => {
+      const tap = name.endsWith('phone') ? 'tap' : 'click';
+      const before = await page.evaluate(() => window.strudelStudio.engine.getCode());
+      await page.getByRole('button', { name: 'AI assistant' })[tap]();
+      const panel = page.getByRole('dialog', { name: 'AI assistant' });
+      await panel.getByLabel('Request').fill('add hi-hats on eighths');
+      await panel.getByRole('button', { name: 'Generate' })[tap]();
+      await panel.getByText('Added hi-hats').waitFor();
+      await shot(page, `${name}-result`);
+      await panel.getByRole('button', { name: 'Replace editor code' })[tap]();
+      await page.waitForFunction((code) => window.strudelStudio.engine.getCode() === code, ASSIST_CODE);
+      await page.evaluate(() => window.strudelStudio.engine.undo());
+      const restored = await page.evaluate(() => window.strudelStudio.engine.getCode());
+      if (restored !== before) throw new Error('undo did not restore the code before the assistant');
+    },
+    mockSignedIn,
+  );
+}
 
 await browser.close();
 server.close();

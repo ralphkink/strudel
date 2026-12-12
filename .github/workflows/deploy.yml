@@ -107,14 +107,23 @@ jobs:
           ENDPOINT: ${{ steps.infra.outputs.cosmos_endpoint }}
           DATABASE: ${{ steps.infra.outputs.cosmos_database }}
           CONTAINER: ${{ steps.infra.outputs.cosmos_container }}
+          # AI assistant. The key is a repository secret; it is only written to the Static Web App's settings.
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
         run: |
           set -euo pipefail
           key=$(az cosmosdb keys list -n "$ACCOUNT" -g "$RG" --type keys --query primaryMasterKey -o tsv)
           test -n "$key"
           echo "::add-mask::$key"
-          az staticwebapp appsettings set -n "$SWA_NAME" -g "$RG" --setting-names \
-            "COSMOS_ENDPOINT=$ENDPOINT" "COSMOS_KEY=$key" "COSMOS_DATABASE=$DATABASE" "COSMOS_CONTAINER=$CONTAINER" \
-            -o none
+          settings=("COSMOS_ENDPOINT=$ENDPOINT" "COSMOS_KEY=$key" "COSMOS_DATABASE=$DATABASE" "COSMOS_CONTAINER=$CONTAINER")
+          if [[ -n "$OPENAI_API_KEY" ]]; then
+            echo "::add-mask::$OPENAI_API_KEY"
+            settings+=("OPENAI_API_KEY=$OPENAI_API_KEY")
+          else
+            echo "::warning::The repository secret OPENAI_API_KEY is not set. The AI assistant stays unavailable."
+          fi
+          if [[ -n "$OPENAI_MODEL" ]]; then settings+=("OPENAI_MODEL=$OPENAI_MODEL"); fi
+          az staticwebapp appsettings set -n "$SWA_NAME" -g "$RG" --setting-names "${settings[@]}" -o none
           echo "API settings updated for $SWA_NAME." >> "$GITHUB_STEP_SUMMARY"
       - name: Get the deployment token
         id: token
@@ -187,6 +196,12 @@ jobs:
               echo "::error::https://$host/api/items returned $code without sign-in (expected 401)."
               exit 1
             fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' -d '{}' "https://$host/api/ai/assist")
+            if [[ "$code" != 401 ]]; then
+              echo "::error::https://$host/api/ai/assist returned $code without sign-in (expected 401)."
+              exit 1
+            fi
+            echo "AI assistant: $(jq -r '.ai // "unknown"' "$RUNNER_TEMP/health.json")" | tee -a "$GITHUB_STEP_SUMMARY"
             for provider in github aad; do
               code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$host/.auth/login/$provider")
               if [[ "$code" != 302 ]]; then

@@ -28,6 +28,7 @@ const PATHS = {
   examples: 'M12 3v12M8 11l4 4 4-4M5 19h14',
   warning: 'M12 4l9 16H3zM12 10v4M12 17v.01',
   check: 'M5 12l5 5 9-10',
+  sparkle: 'M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9zM18 14l.9 2.1L21 17l-2.1.9L18 20l-.9-2.1L15 17l2.1-.9z',
 } as const;
 
 export type IconName = keyof typeof PATHS;

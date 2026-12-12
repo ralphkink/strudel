@@ -3,6 +3,7 @@
 
 import type { ItemKind } from '../../shared/model';
 import { createItemsApi, type ItemsApi } from './api';
+import { createAssistantApi, type AssistantApi } from './assistant';
 import { fetchUser, loginUrl, logoutUrl, type IdentityProvider, type User } from './auth';
 import { codeLink, decodeCode } from './codelink';
 import { Engine } from './engine';
@@ -58,14 +59,16 @@ function isModified(doc: Omit<OpenDocument, 'modified'>, code: string): boolean 
 export class AppController {
   readonly engine = new Engine();
   readonly library: Library;
+  readonly assistant: AssistantApi;
   readonly settings: Store<Settings>;
   readonly store: Store<AppState>;
   private readonly storage: KeyValueStorage;
   private draftTimer: ReturnType<typeof setTimeout> | null = null;
   private noticeId = 0;
 
-  constructor(options: { storage?: KeyValueStorage; api?: ItemsApi } = {}) {
+  constructor(options: { storage?: KeyValueStorage; api?: ItemsApi; assistant?: AssistantApi } = {}) {
     this.storage = options.storage ?? browserStorage();
+    this.assistant = options.assistant ?? createAssistantApi();
     this.library = new Library({ storage: this.storage, api: options.api ?? createItemsApi() });
     this.settings = createSettingsStore(this.storage);
     const draft = readJson<Draft | null>(this.storage, DRAFT_KEY, null);
@@ -246,6 +249,15 @@ export class AppController {
     this.engine.setCode(code);
     this.store.set({ doc: { ...UNTITLED, title, modified: false } });
     this.saveDraft(code);
+  }
+
+  /**
+   * Replaces the editor content with code from the assistant. The document keeps its identity, so the change shows as
+   * unsaved, and Undo restores the previous code.
+   */
+  applyGeneratedCode(code: string): void {
+    this.engine.setCode(code);
+    this.engine.focus();
   }
 
   newDocument(): void {

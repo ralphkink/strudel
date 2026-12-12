@@ -7,12 +7,14 @@ export function TopBar({
   onSave,
   onLibrary,
   onAccount,
+  onAssistant,
   onMenu,
   showShortcuts,
 }: {
   onSave: () => void;
   onLibrary: () => void;
   onAccount: () => void;
+  onAssistant: () => void;
   onMenu: () => void;
   showShortcuts: boolean;
 }) {
@@ -68,6 +70,7 @@ export function TopBar({
       <nav className="tools" aria-label="Tools">
         <IconButton icon="save" label="Save" shortcut={key('Mod+S')} onClick={onSave} showLabel className="optional-label" />
         <IconButton icon="library" label="Library" shortcut={key('Mod+O')} onClick={onLibrary} showLabel className="optional-label" />
+        <IconButton icon="sparkle" label="AI assistant" onClick={onAssistant} className="assistant-button" />
         <IconButton
           icon="user"
           label={user ? `Account: ${user.name}` : 'Sign in'}

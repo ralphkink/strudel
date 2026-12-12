@@ -9,6 +9,7 @@ export type CommandId =
   | 'new'
   | 'library'
   | 'examples'
+  | 'assistant'
   | 'settings'
   | 'help'
   | 'log'
@@ -45,6 +46,7 @@ export const COMMANDS: CommandDef[] = [
   { id: 'library', title: 'Open library', group: 'File', keys: ['Mod+O'], touch: 'Library button in the top bar' },
   { id: 'examples', title: 'Browse examples', group: 'File', touch: 'Menu → Browse examples' },
   { id: 'copyLink', title: 'Copy code link', group: 'File', touch: 'Menu → Copy code link' },
+  { id: 'assistant', title: 'AI assistant', group: 'Edit', touch: 'AI button in the top bar' },
   { id: 'docs', title: 'Show docs for the word at the cursor', group: 'Edit', keys: ['Ctrl+Space'], editorKeys: true, touch: 'Docs button (ⓘ) in the edit bar; or tap a word, then Docs' },
   { id: 'comment', title: 'Toggle comment', group: 'Edit', keys: ['Mod+/'], editorKeys: true, touch: 'Comment button (//) in the edit bar' },
   { id: 'undo', title: 'Undo', group: 'Edit', keys: ['Mod+Z'], editorKeys: true, touch: 'Undo button in the edit bar' },
