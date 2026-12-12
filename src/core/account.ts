@@ -62,11 +62,11 @@ export function createAccountApi(
         return null;
       }
     },
-    getAllowlist: async () => (await call<{ entries: string[] }>('/admin/allowlist')).entries,
+    getAllowlist: async () => (await call<{ entries: string[] }>('/manage/allowlist')).entries,
     saveAllowlist: async (entries) =>
-      (await call<{ entries: string[] }>('/admin/allowlist', { method: 'PUT', body: JSON.stringify({ entries }) })).entries,
-    users: async () => (await call<{ users: UserSummary[] }>('/admin/users')).users,
+      (await call<{ entries: string[] }>('/manage/allowlist', { method: 'PUT', body: JSON.stringify({ entries }) })).entries,
+    users: async () => (await call<{ users: UserSummary[] }>('/manage/users')).users,
     setUserAccess: (ownerId, action) =>
-      call<{ users: UserSummary[]; entries: string[] }>(`/admin/users/${action}`, { method: 'POST', body: JSON.stringify({ ownerId }) }),
+      call<{ users: UserSummary[]; entries: string[] }>(`/manage/users/${action}`, { method: 'POST', body: JSON.stringify({ ownerId }) }),
   };
 }
