@@ -25,6 +25,8 @@ export interface Settings {
   /** AI assistant model and reasoning effort. The API accepts only the options in shared/ai.ts. */
   aiModel: string;
   aiEffort: AiEffort;
+  /** Width of the docked side panel on wide screens, in CSS pixels. */
+  dockWidth: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   activeSetupId: null,
   aiModel: DEFAULT_AI_MODEL,
   aiEffort: DEFAULT_AI_EFFORT,
+  dockWidth: 420,
 };
 
 export const FONT_SIZES = [12, 14, 16, 18, 20, 24, 28] as const;

@@ -22,6 +22,13 @@ Live: https://strudel.ralphkink.com · Managed by `ralphkink/agent-platform` (pr
   choice of model and reasoning effort. The browser calls `/api/ai/assist`; only the API calls the OpenAI Responses API,
   so the key never reaches the browser. Progress streams live: the reasoning summary, then the answer as it is
   written. The suggestion replaces the editor code only on request (Undo restores the previous code).
+- Docked side panel: the AI assistant and the commands open as tabs on the right (width adjustable by dragging its
+  edge) or below the editor on narrow screens, with the tabs at the bottom. Their toggles form a separate group in the
+  top bar.
+- Access control: only allow-listed accounts (Microsoft e-mail addresses or GitHub user names) can use the library and
+  the assistant. The admin account (`rpkink@hotmail.com`, Microsoft sign-in, hard-wired in `api/src/access.ts`) manages
+  the allow-list and the signed-up users in the Account window, and can remove accounts (blocked, data kept) or
+  restore them. Without an account, the editor works on the device as before.
 - Sign-in with GitHub or Microsoft (Azure Static Web Apps built-in authentication).
 - Code links: the code travels in the URL fragment, compatible with strudel.cc links. Nothing is uploaded.
 
@@ -54,6 +61,11 @@ API (all require sign-in, enforced by `staticwebapp.config.json` and again in th
 | `PUT` | `/api/items/{id}` | Create or update (client-generated UUID) |
 | `DELETE` | `/api/items/{id}` | Delete |
 | `POST` | `/api/ai/assist` | AI assistant: `{ prompt, code, model, effort }` → server-sent events (`reasoning`, `output`, then `result` or `error`) |
+| `GET` | `/api/ai/credits` | Credits left today; `POST /api/ai/credits/reset` resets them (admin only) |
+| `GET` | `/api/me` | Records the account as signed up; returns `{ allowed, admin, removed }` |
+| `GET`, `PUT` | `/api/admin/allowlist` | Admin: read or replace the allow-list |
+| `GET` | `/api/admin/users` | Admin: signed-up accounts with their status |
+| `POST` | `/api/admin/users/remove`, `/restore` | Admin: `{ ownerId }`, block or unblock an account (data kept) |
 | `GET` | `/api/health` | Public health check (release commit, database reachability, whether the AI key is set) |
 
 ### AI assistant
@@ -63,6 +75,7 @@ Models and efforts are an allow-list in `shared/ai.ts`, used by the UI and enfor
 | Model | Credits per request (low / medium / high effort) |
 | --- | --- |
 | `gpt-6-luna` (Luna, fast, lowest cost) | 1 / 2 / 4 |
+| `gpt-6.1-terra` (Terra, efficient) | 1 / 2 / 4 |
 | `gpt-6.2-sol` (Sol, balanced, default) | 2 / 4 / 8 |
 | `gpt-6.3-astra` (Astra, strongest) | 6 / 12 / 24 |
 

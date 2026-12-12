@@ -152,13 +152,16 @@ await run('desktop', { viewport: { width: 1280, height: 800 } }, async (page) =>
   await shot(page, 'desktop-library');
   await page.keyboard.press('Escape');
 
-  // Command palette and help.
+  // Commands panel in the dock (keyboard opens it with the search focused), then help.
   await page.keyboard.press('Control+K');
-  await page.getByRole('dialog', { name: 'Commands' }).waitFor();
+  await page.locator('.dock').getByRole('tab', { name: 'Commands', selected: true }).waitFor();
   await page.keyboard.type('help');
   await page.keyboard.press('Enter');
   await page.getByRole('dialog', { name: 'Help' }).waitFor();
   await shot(page, 'desktop-help');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Commands', pressed: true }).click();
+  if (await page.locator('.dock').count()) throw new Error('the commands toggle did not close the dock');
 
   // The legal pages are reachable.
   for (const path of ['/impressum.html', '/datenschutz.html']) {
@@ -185,10 +188,10 @@ await run('phone', { ...devices['Pixel 7'] }, async (page) => {
   if (after !== before + 1) throw new Error('symbol button did not insert a character');
 
   await page.getByRole('button', { name: 'Stop', exact: true }).tap();
-  await page.getByRole('button', { name: 'Menu and commands' }).tap();
-  await page.getByRole('dialog', { name: 'Commands' }).waitFor();
+  await page.getByRole('button', { name: 'Commands', exact: true }).tap();
+  await page.locator('.dock').getByRole('tab', { name: 'Commands', selected: true }).waitFor();
   await shot(page, 'phone-commands');
-  await page.getByRole('button', { name: /Settings/ }).first().tap();
+  await page.locator('.dock').getByRole('button', { name: /Settings/ }).first().tap();
   await page.getByRole('dialog', { name: 'Settings' }).waitFor();
   await shot(page, 'phone-settings');
 });
@@ -202,6 +205,13 @@ async function mockSignedIn(page) {
     }),
   );
   await page.route('**/api/items', (route) => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/me', (route) => route.fulfill({ json: { allowed: true, admin: false, removed: false } }));
+  let creditsLeft = 40;
+  await page.route('**/api/ai/credits', (route) => route.fulfill({ json: { creditsLeft, creditsPerDay: 100, canReset: true } }));
+  await page.route('**/api/ai/credits/reset', (route) => {
+    creditsLeft = 100;
+    return route.fulfill({ json: { creditsLeft, creditsPerDay: 100, canReset: true } });
+  });
   await page.route('**/api/ai/assist', async (route) => {
     const body = route.request().postDataJSON();
     if (!body?.prompt || typeof body.code !== 'string' || !body.model || !body.effort) {
@@ -233,13 +243,35 @@ for (const [name, options] of [
       const tap = name.endsWith('phone') ? 'tap' : 'click';
       const before = await page.evaluate(() => window.strudelStudio.engine.getCode());
       await page.getByRole('button', { name: 'AI assistant' })[tap]();
-      const panel = page.getByRole('dialog', { name: 'AI assistant' });
+      const panel = page.locator('.dock');
+      await panel.getByRole('tab', { name: 'AI assistant', selected: true }).waitFor();
+      await panel.getByText('40 left today').waitFor();
+      await panel.getByRole('button', { name: 'Reset credits' })[tap]();
+      await panel.getByText('100 left today').waitFor();
+      if (!name.endsWith('phone')) {
+        // Drag the left edge to widen the docked panel.
+        const before = (await panel.boundingBox()).width;
+        const handle = (await panel.getByRole('separator', { name: 'Resize panel' }).boundingBox());
+        await page.mouse.move(handle.x + handle.width / 2, handle.y + 200);
+        await page.mouse.down();
+        await page.mouse.move(handle.x - 120, handle.y + 200, { steps: 5 });
+        await page.mouse.up();
+        const after = (await panel.boundingBox()).width;
+        if (Math.abs(after - before - 120) > 4) throw new Error(`resize: width ${before} -> ${after}, expected +120`);
+        const stored = await page.evaluate(() => window.strudelStudio.settings.get().dockWidth);
+        if (Math.abs(stored - after) > 2) throw new Error(`resize: stored width ${stored}, shown ${after}`);
+      } else {
+        const tabs = await panel.getByRole('tablist').boundingBox();
+        const body = await panel.getByRole('tabpanel').boundingBox();
+        if (tabs.y < body.y) throw new Error('tabs are not below the panel on a narrow screen');
+      }
       await panel.getByLabel('Model').selectOption('gpt-6-luna');
       await panel.getByRole('button', { name: 'Medium' })[tap]();
       await panel.getByLabel('Request').fill('add hi-hats on eighths');
       await panel.getByRole('button', { name: 'Generate' })[tap]();
       await panel.getByText('Added hi-hats').waitFor();
       await panel.getByText('96 left today').waitFor();
+      await panel.getByRole('button', { name: 'Medium' }).scrollIntoViewIfNeeded();
       await shot(page, `${name}-result`);
       await panel.getByRole('button', { name: 'Replace editor code' })[tap]();
       await page.waitForFunction((code) => window.strudelStudio.engine.getCode() === code, ASSIST_CODE);
@@ -250,6 +282,49 @@ for (const [name, options] of [
     mockSignedIn,
   );
 }
+
+// Account window of the admin: allow-list and signed-up users (API mocked in the browser).
+await run(
+  'admin',
+  { viewport: { width: 1280, height: 800 } },
+  async (page) => {
+    await page.getByRole('button', { name: /^Account:/ }).click();
+    const sheet = page.getByRole('dialog', { name: 'Account' });
+    await sheet.getByText('bob-dev').first().waitFor();
+    await sheet.getByLabel('Add').fill('carol@example.com');
+    await sheet.getByRole('button', { name: 'Add', exact: true }).click();
+    await sheet.getByText('carol@example.com').waitFor();
+    await sheet.locator('.admin-user', { hasText: 'alice@example.com' }).getByRole('button', { name: 'Remove' }).click();
+    await sheet.locator('.admin-user', { hasText: 'alice@example.com' }).getByRole('button', { name: 'Confirm' }).click();
+    await sheet.locator('.admin-user', { hasText: 'alice@example.com' }).getByText('removed').waitFor();
+    await shot(page, 'admin-account');
+  },
+  async (page) => {
+    let entries = ['alice@example.com', 'bob-dev'];
+    const users = [
+      { ownerId: 'aad:a1', provider: 'aad', name: 'rpkink@hotmail.com', firstSeen: '2026-12-01T10:00:00Z', lastSeen: '2026-12-12T21:00:00Z', status: 'admin' },
+      { ownerId: 'aad:m1', provider: 'aad', name: 'alice@example.com', firstSeen: '2026-12-02T10:00:00Z', lastSeen: '2026-12-11T09:00:00Z', status: 'approved' },
+      { ownerId: 'github:g1', provider: 'github', name: 'bob-dev', firstSeen: '2026-12-03T10:00:00Z', lastSeen: '2026-12-10T09:00:00Z', status: 'approved' },
+      { ownerId: 'github:g2', provider: 'github', name: 'dave', firstSeen: '2026-12-04T10:00:00Z', lastSeen: '2026-12-09T09:00:00Z', status: 'not approved' },
+    ];
+    await page.route('**/.auth/me', (route) =>
+      route.fulfill({ json: { clientPrincipal: { identityProvider: 'aad', userId: 'a1', userDetails: 'rpkink@hotmail.com', userRoles: ['anonymous', 'authenticated'] } } }),
+    );
+    await page.route('**/api/me', (route) => route.fulfill({ json: { allowed: true, admin: true, removed: false } }));
+    await page.route('**/api/items', (route) => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/admin/allowlist', (route) => {
+      if (route.request().method() === 'PUT') entries = route.request().postDataJSON().entries;
+      return route.fulfill({ json: { entries } });
+    });
+    await page.route('**/api/admin/users', (route) => route.fulfill({ json: { users } }));
+    await page.route('**/api/admin/users/remove', (route) => {
+      const user = users.find((u) => u.ownerId === route.request().postDataJSON().ownerId);
+      user.status = 'removed';
+      entries = entries.filter((e) => e !== user.name);
+      return route.fulfill({ json: { users, entries } });
+    });
+  },
+);
 
 await browser.close();
 server.close();

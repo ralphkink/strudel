@@ -7,36 +7,56 @@ vi.mock('../api/node_modules/@azure/functions', () => ({
   app: { http: (name: string, options: { handler: never }) => handlers.set(name, options.handler), setup: () => {} },
 }));
 
-const usage = { doc: null as Record<string, unknown> | null };
+// In-memory Cosmos DB: documents by partition and id. `usage.doc` is the test account's usage document.
+const store = new Map<string, Record<string, unknown>>();
+const key = (pk: string, id: string) => `${pk}/${id}`;
+const usage = {
+  get doc() {
+    return [...store.values()].find((d) => d.docType === 'ai-usage') ?? null;
+  },
+  set doc(doc: Record<string, unknown> | null) {
+    for (const [k, d] of store) if (d.docType === 'ai-usage') store.delete(k);
+    if (doc) store.set(key(String(doc.ownerId), String(doc.id)), doc);
+  },
+};
+const put = async (doc: Record<string, unknown>) => {
+  store.set(key(String(doc.ownerId), String(doc.id)), doc);
+  return { resource: doc };
+};
 vi.mock('../api/src/cosmos', () => ({
   cosmosStatus: (err: { code?: number }) => err?.code,
   itemsContainer: () => ({
-    item: () => ({
+    item: (id: string, pk: string) => ({
       read: async () => {
-        if (!usage.doc) throw { code: 404 };
-        return { resource: { ...usage.doc, _etag: 'e' } };
+        const doc = store.get(key(pk, id));
+        if (!doc) throw { code: 404 };
+        return { resource: { ...doc, _etag: 'e' } };
       },
-      replace: async (doc: Record<string, unknown>) => {
-        usage.doc = doc;
-        return { resource: doc };
-      },
+      replace: put,
     }),
     items: {
-      create: async (doc: Record<string, unknown>) => {
-        usage.doc = doc;
-        return { resource: doc };
-      },
+      create: put,
+      upsert: put,
+      query: (spec: { query: string }) => ({
+        fetchAll: async () => ({ resources: [...store.values()].filter((d) => spec.query.includes(`"${d.docType}"`)) }),
+      }),
     },
   }),
 }));
 
-const principal = Buffer.from(JSON.stringify({ identityProvider: 'github', userId: 'u1', userRoles: ['authenticated'] })).toString('base64');
+const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64');
+const principal = encode({ identityProvider: 'github', userId: 'u1', userDetails: 'tester', userRoles: ['authenticated'] });
+const stranger = encode({ identityProvider: 'github', userId: 'x9', userDetails: 'stranger', userRoles: ['authenticated'] });
+const admin = encode({ identityProvider: 'aad', userId: 'a1', userDetails: 'RPKink@hotmail.com', userRoles: ['authenticated'] });
+const lookalike = encode({ identityProvider: 'github', userId: 'g1', userDetails: 'rpkink@hotmail.com', userRoles: ['authenticated'] });
 const context = { warn: vi.fn(), error: vi.fn(), log: vi.fn() };
 
-function request(body: unknown, signedIn = true) {
+function request(body: unknown, signedIn: boolean | string = true, method = 'POST') {
   const text = JSON.stringify(body);
+  const who = signedIn === true ? principal : signedIn || null;
   return {
-    headers: new Headers({ 'content-length': String(text.length), ...(signedIn ? { 'x-ms-client-principal': principal } : {}) }),
+    method,
+    headers: new Headers({ 'content-length': String(text.length), ...(who ? { 'x-ms-client-principal': who } : {}) }),
     text: async () => text,
   };
 }
@@ -63,15 +83,19 @@ const answer = {
 
 describe('POST /api/ai/assist', () => {
   let handler: (typeof handlers extends Map<string, infer H> ? H : never) | undefined;
+  let credits: typeof handler;
   const fetchMock = vi.fn();
 
   beforeEach(async () => {
     process.env.OPENAI_API_KEY = 'test-key';
-    usage.doc = null;
+    store.clear();
+    store.set(key('system:config', 'allowlist'), { id: 'allowlist', ownerId: 'system:config', docType: 'allowlist', entries: ['tester'], blocked: [] });
+    (await import('../api/src/access')).clearAccessCache();
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
     await import('../api/src/functions/assistant');
     handler = handlers.get('ai-assist');
+    credits = handlers.get('ai-credits-reset');
   });
 
   afterEach(() => {
@@ -81,6 +105,7 @@ describe('POST /api/ai/assist', () => {
 
   it('requires sign-in and an allowed model', async () => {
     expect((await handler!(request({ prompt: 'x' }, false), context)).status).toBe(401);
+    expect((await handler!(request({ prompt: 'x' }, stranger), context)).status).toBe(403);
     expect((await handler!(request({ prompt: 'x', model: 'gpt-4o' }), context)).status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -131,5 +156,21 @@ describe('POST /api/ai/assist', () => {
     expect(response.status).toBe(429);
     expect(response.jsonBody).toMatchObject({ creditsLeft: 5 });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reports credits and lets only the admin reset them', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    usage.doc = { id: 'ai-usage', ownerId: 'github:u1', docType: 'ai-usage', day: today, used: 30, recent: [] };
+    expect((await credits!(request({}, true, 'GET'), context)).jsonBody).toEqual({ creditsLeft: 70, creditsPerDay: 100, canReset: false });
+    expect((await credits!(request({}, true, 'POST'), context)).status).toBe(403);
+    expect((await credits!(request({}, lookalike, 'POST'), context)).status).toBe(403);
+    expect(usage.doc).toMatchObject({ used: 30 });
+
+    usage.doc = { id: 'ai-usage', ownerId: 'aad:a1', docType: 'ai-usage', day: today, used: 100, recent: [] };
+    expect((await credits!(request({}, admin, 'GET'), context)).jsonBody).toEqual({ creditsLeft: 0, creditsPerDay: 100, canReset: true });
+    const reset = await credits!(request({}, admin, 'POST'), context);
+    expect(reset.jsonBody).toEqual({ creditsLeft: 100, creditsPerDay: 100, canReset: true });
+    expect(usage.doc).toMatchObject({ ownerId: 'aad:a1', used: 0 });
+    expect((await credits!(request({}, false, 'POST'), context)).status).toBe(401);
   });
 });

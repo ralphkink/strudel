@@ -1,7 +1,7 @@
 // Client for the AI assistant. The browser only talks to the app's own API; the API calls OpenAI and streams
 // the progress back as server-sent events.
 
-import { SseParser, type AiEffort, type AssistEvent } from '../../shared/ai';
+import { SseParser, type AiEffort, type AssistEvent, type CreditsInfo } from '../../shared/ai';
 import { ApiError } from './api';
 
 export interface AssistRequest {
@@ -26,6 +26,9 @@ export interface AssistProgress {
 }
 
 export interface AssistantApi {
+  credits(): Promise<CreditsInfo>;
+  /** Admin accounts only. */
+  resetCredits(): Promise<CreditsInfo>;
   assist(request: AssistRequest, progress?: AssistProgress, signal?: AbortSignal): Promise<AssistResponse>;
 }
 
@@ -36,7 +39,29 @@ export function createAssistantApi(
   fetchImpl: (input: string, init?: RequestInit) => Promise<Response> = (input, init) => fetch(input, init),
   base = '/api',
 ): AssistantApi {
+  async function creditsCall(method: 'GET' | 'POST'): Promise<CreditsInfo> {
+    let response: Response;
+    try {
+      response = await fetchImpl(`${base}/ai/credits${method === 'POST' ? '/reset' : ''}`, {
+        method,
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+    } catch {
+      throw new ApiError(0, 'The assistant could not be reached. Check your connection.');
+    }
+    const body: unknown = await response.json().catch(() => undefined);
+    if (!response.ok) {
+      const message = (body as { error?: unknown } | undefined)?.error;
+      throw new ApiError(response.status, typeof message === 'string' ? message : `Request failed with status ${response.status}`, body);
+    }
+    const info = body as Partial<CreditsInfo> | undefined;
+    return { creditsLeft: Number(info?.creditsLeft ?? 0), creditsPerDay: Number(info?.creditsPerDay ?? 0), canReset: info?.canReset === true };
+  }
+
   return {
+    credits: () => creditsCall('GET'),
+    resetCredits: () => creditsCall('POST'),
     async assist(request, progress = {}, signal) {
       let response: Response;
       try {

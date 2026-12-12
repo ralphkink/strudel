@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { COMMANDS, formatShortcut, type CommandDef, type CommandId } from '../../core/commands';
 import { Icon } from './Icon';
 import { Dialog } from './Sheet';
@@ -9,6 +9,7 @@ export function CommandPalette({
   onClose,
   showShortcuts,
   autoFocus,
+  docked = false,
 }: {
   available: (id: CommandId) => boolean;
   onRun: (id: CommandId) => void;
@@ -16,6 +17,8 @@ export function CommandPalette({
   showShortcuts: boolean;
   /** Focus the search field. Off on touch screens, where it would open the keyboard. */
   autoFocus: boolean;
+  /** Rendered inside the dock instead of a dialog; running a command keeps it open. */
+  docked?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -31,8 +34,17 @@ export function CommandPalette({
     );
   }, [query, available]);
 
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (docked && autoFocus) search.current?.focus({ preventScroll: true });
+  }, [docked, autoFocus]);
+
   const run = (command: CommandDef | undefined) => {
     if (!command) return;
+    if (docked) {
+      onRun(command.id);
+      return;
+    }
     onClose();
     // Let the dialog close and focus return before the command opens anything new.
     setTimeout(() => onRun(command.id), 0);
@@ -51,12 +63,13 @@ export function CommandPalette({
     }
   };
 
-  return (
-    <Dialog title="Commands" onClose={onClose} className="palette">
+  const content = (
+    <>
       <label className="search">
         <Icon name="search" size={16} />
         <input
-          {...(autoFocus ? { 'data-autofocus': true } : {})}
+          ref={search}
+          {...(autoFocus && !docked ? { 'data-autofocus': true } : {})}
           type="search"
           placeholder="Search commands"
           value={query}
@@ -89,6 +102,13 @@ export function CommandPalette({
         ))}
         {commands.length === 0 && <li className="empty">No matching command.</li>}
       </ul>
+    </>
+  );
+
+  if (docked) return <div className="palette docked">{content}</div>;
+  return (
+    <Dialog title="Commands" onClose={onClose} className="palette">
+      {content}
     </Dialog>
   );
 }

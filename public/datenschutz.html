@@ -81,12 +81,16 @@
     <p>
       Für die Anmeldung gelten die Datenschutzbestimmungen des jeweiligen Anbieters. Nach erfolgreicher Anmeldung erhalten
       wir vom Anbieter eine eindeutige Kennung Ihres Kontos und Ihren Benutzernamen (bei GitHub) bzw. Ihre
-      E-Mail-Adresse (bei Microsoft). Der Benutzername bzw. die E-Mail-Adresse wird nur während der Sitzung angezeigt und
-      nicht in unserer Datenbank gespeichert. Für die Sitzung wird ein technisch notwendiges Cookie
+      E-Mail-Adresse (bei Microsoft). Wir speichern die Kennung, den Benutzernamen bzw. die E-Mail-Adresse sowie die
+      Zeitpunkte der ersten und der letzten Anmeldung in unserer Datenbank. Diese Angaben dienen der Zugangsverwaltung:
+      Konten mit Speicherfunktion und KI-Assistent sind nur für freigeschaltete Personen nutzbar, und der Betreiber kann
+      die Liste der angemeldeten Konten einsehen sowie Konten freischalten oder sperren. Die Angaben werden gelöscht,
+      wenn Sie die Löschung Ihres Kontos verlangen. Für die Sitzung wird ein technisch notwendiges Cookie
       („StaticWebAppsAuthCookie“) gesetzt, das mit der Abmeldung oder mit Ablauf der Sitzung ungültig wird.
     </p>
     <p>
-      Rechtsgrundlage ist Art. 6 Abs. 1 lit. b DSGVO (Bereitstellung der von Ihnen gewünschten Bibliotheksfunktion) sowie
+      Rechtsgrundlage ist Art. 6 Abs. 1 lit. b DSGVO (Bereitstellung der von Ihnen gewünschten Bibliotheksfunktion
+      einschließlich der Zugangsverwaltung) sowie
       § 25 Abs. 2 Nr. 2 TDDDG für das Sitzungs-Cookie. GitHub, Inc. und die Microsoft Corporation sind unter dem EU-US Data
       Privacy Framework zertifiziert.
     </p>
@@ -185,8 +189,9 @@
     <h2 lang="en">Summary in English</h2>
     <p lang="en">
       Without signing in, your code, library and settings stay in your browser. If you sign in with GitHub or Microsoft, we
-      store your provider account id and the items you save, privately, in Azure Cosmos DB; your user name or e-mail address
-      is only shown during the session. If you use the AI assistant while signed in, your request and, when you ask it to
+      store your provider account id, your user name or e-mail address, the times of your first and last sign-in, and the
+      items you save, privately, in Azure Cosmos DB. Account features are available to approved accounts only; the
+      operator can see the list of signed-up accounts and approve or block them. If you use the AI assistant while signed in, your request and, when you ask it to
       change your pattern, the code in the editor are sent by our server to OpenAI (no IP address or account name; a
       pseudonymous hash for abuse detection), not stored by us, and kept by OpenAI for at most 30 days for abuse monitoring;
       we store only your daily usage for your account. Microsoft hosts the site and keeps technical access logs. Sounds are loaded from
