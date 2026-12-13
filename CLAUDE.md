@@ -16,3 +16,19 @@ Before working on Azure infrastructure or deployment, read the canonical [agent-
 - Follow the user's authorized scope and this repository's branch rules.
 
 If the platform procedure cannot be read, report the access problem before infrastructure work. Source development can continue using these instructions and the application's README.
+
+## UI conventions for interactive and AI features
+
+The owner asked that every future interactive or AI feature follows these patterns, as the AI assistant does
+(`src/ui/components/AssistantPanel.tsx`):
+
+- **Context:** the text selected in the editor is the default context of a request. Without a selection, the whole
+  document is the context. The user can override the choice (e.g. Selection / Document / New pattern); the override
+  ends when the selection changes. An answer about a selection replaces only the selection, as one undoable edit.
+- **Prompt fields:** Enter (Return) submits; Shift+Enter adds a new line. Ignore Enter while an input method is
+  composing (`isComposing`), and set `enterKeyHint="send"` for on-screen keyboards.
+- **Panels:** interactive tools open as tabs in the dock (`src/ui/components/Dock.tsx`), and their toggles belong to
+  the separate dock group in the top bar.
+- **Space:** no explanatory or privacy text inside tool panels; the privacy link stays in the status bar.
+- **AI calls:** only through the app's API (`/api/ai/*`), never from the browser to a provider; models and efforts
+  come from the allow-list in `shared/ai.ts`; requests count against the per-account credits.

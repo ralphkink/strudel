@@ -20,6 +20,13 @@ export interface LogEntry {
   type: 'info' | 'warning' | 'error';
 }
 
+export interface EditorSelection {
+  from: number;
+  to: number;
+  text: string;
+  lines: number;
+}
+
 export interface EngineState {
   mounted: boolean;
   /** Sounds and modules are loaded. */
@@ -58,6 +65,7 @@ export class Engine {
   private mirror: StrudelMirror | null = null;
   private audioReady: Promise<void> | null = null;
   private codeListeners = new Set<(code: string) => void>();
+  private selectionListeners = new Set<(selection: EditorSelection | null) => void>();
   private setupCode: string | null = null;
   private setupApplied: string | null = null;
   private logId = 0;
@@ -107,6 +115,10 @@ export class Engine {
     view.dispatch({
       effects: StateEffect.appendConfig.of([
         EditorView.updateListener.of((update) => {
+          if (update.docChanged || update.selectionSet) {
+            const selection = this.getSelection();
+            for (const listener of this.selectionListeners) listener(selection);
+          }
           if (!update.docChanged) return;
           const code = update.state.doc.toString();
           for (const listener of this.codeListeners) listener(code);
@@ -130,6 +142,34 @@ export class Engine {
   setCode(code: string): void {
     if (!this.mirror) return;
     this.mirror.setCode(code);
+    this.store.set({ dirty: this.store.get().started });
+  }
+
+  /** The main selection when it is not empty, else null. Kept while the editor is not focused. */
+  getSelection(): EditorSelection | null {
+    const view = this.view;
+    if (!view) return null;
+    const { from, to } = view.state.selection.main;
+    if (from === to) return null;
+    const text = view.state.sliceDoc(from, to);
+    return { from, to, text, lines: view.state.doc.lineAt(to).number - view.state.doc.lineAt(from).number + 1 };
+  }
+
+  onSelectionChange(listener: (selection: EditorSelection | null) => void): () => void {
+    this.selectionListeners.add(listener);
+    return () => this.selectionListeners.delete(listener);
+  }
+
+  /** Replaces a range as one undoable edit and selects the new text. */
+  replaceRange(from: number, to: number, text: string): void {
+    const view = this.view;
+    if (!view) return;
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: { anchor: from, head: from + text.length },
+      scrollIntoView: true,
+      userEvent: 'input.assistant',
+    });
     this.store.set({ dirty: this.store.get().started });
   }
 

@@ -7,6 +7,8 @@ import { ApiError } from './api';
 export interface AssistRequest {
   prompt: string;
   code: string;
+  /** The selected part of `code` that the answer replaces; empty for the whole code. */
+  selection?: string;
   model: string;
   effort: AiEffort;
 }

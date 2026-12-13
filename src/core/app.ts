@@ -53,6 +53,9 @@ interface Draft {
 const DRAFT_KEY = 'strudel.v1.draft';
 const UNTITLED: Omit<OpenDocument, 'modified'> = { itemId: null, title: 'Untitled', kind: 'snippet', savedCode: null };
 
+/** What an assistant answer replaces: a selected range (with its text when asked) or the whole document. */
+export type AssistTarget = { kind: 'document' } | { kind: 'selection'; from: number; to: number; text: string };
+
 export interface SaveDetails {
   title: string;
   kind: ItemKind;
@@ -275,12 +278,25 @@ export class AppController {
   }
 
   /**
-   * Replaces the editor content with code from the assistant. The document keeps its identity, so the change shows as
-   * unsaved, and Undo restores the previous code.
+   * Puts code from the assistant into the editor: over the selection it was asked about, or over the whole document.
+   * The document keeps its identity, so the change shows as unsaved, and Undo restores the previous code.
+   * Returns false when the selected text has changed since the request and cannot be found again.
    */
-  applyGeneratedCode(code: string): void {
-    this.engine.setCode(code);
+  applyGeneratedCode(code: string, target: AssistTarget = { kind: 'document' }): boolean {
+    if (target.kind === 'selection') {
+      const current = this.engine.getCode();
+      let from = target.from;
+      if (current.slice(target.from, target.to) !== target.text) {
+        const first = current.indexOf(target.text);
+        if (first < 0 || current.indexOf(target.text, first + 1) >= 0) return false;
+        from = first;
+      }
+      this.engine.replaceRange(from, from + target.text.length, code);
+    } else {
+      this.engine.setCode(code);
+    }
     this.engine.focus();
+    return true;
   }
 
   newDocument(): void {

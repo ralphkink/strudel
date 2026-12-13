@@ -198,6 +198,7 @@ await run('phone', { ...devices['Pixel 7'] }, async (page) => {
 
 // The AI assistant, signed in, with the API mocked in the browser (no OpenAI call in CI).
 const ASSIST_CODE = '$: s("bd*2, hh*8").bank("RolandTR909")';
+const SELECTION_CODE = '.decay(.2).sustain(0).swing(4)';
 async function mockSignedIn(page) {
   await page.route('**/.auth/me', (route) =>
     route.fulfill({
@@ -217,12 +218,17 @@ async function mockSignedIn(page) {
     if (!body?.prompt || typeof body.code !== 'string' || !body.model || !body.effort) {
       return route.fulfill({ status: 400, json: { error: 'bad request' } });
     }
-    const answer = JSON.stringify({ explanation: 'Added hi-hats on eighths with a 909 kit.', code: ASSIST_CODE });
+    // With a selection, the answer replaces only the selected text.
+    const selected = typeof body.selection === 'string' && body.selection;
+    if (selected && !body.code.includes(body.selection)) return route.fulfill({ status: 400, json: { error: 'selection not in code' } });
+    const code = selected ? SELECTION_CODE : ASSIST_CODE;
+    const explanation = selected ? 'Made the selected line swing.' : 'Added hi-hats on eighths with a 909 kit.';
+    const answer = JSON.stringify({ explanation, code });
     const events = [
       { type: 'reasoning', delta: 'Keeping the kick, adding closed hi-hats on eighths.' },
-      { type: 'output', delta: answer.slice(0, 40) },
-      { type: 'output', delta: answer.slice(40) },
-      { type: 'result', code: ASSIST_CODE, explanation: 'Added hi-hats on eighths with a 909 kit.', creditsLeft: 96 },
+      { type: 'output', delta: answer.slice(0, 30) },
+      { type: 'output', delta: answer.slice(30) },
+      { type: 'result', code, explanation, creditsLeft: 96 },
     ];
     return route.fulfill({
       status: 200,
@@ -278,6 +284,25 @@ for (const [name, options] of [
       await page.evaluate(() => window.strudelStudio.engine.undo());
       const restored = await page.evaluate(() => window.strudelStudio.engine.getCode());
       if (restored !== before) throw new Error('undo did not restore the code before the assistant');
+
+      // A selection becomes the default context; Enter sends; the answer replaces only the selection.
+      const target = '.decay(.15).sustain(0)';
+      await page.evaluate((text) => {
+        const view = window.strudelStudio.engine.view;
+        const from = view.state.doc.toString().indexOf(text);
+        view.dispatch({ selection: { anchor: from, head: from + text.length } });
+      }, target);
+      await panel.getByRole('button', { name: 'Selection (1 line)', pressed: true }).waitFor();
+      const request = panel.getByLabel('Request');
+      await request.fill('make it swing');
+      await request.press('Shift+Enter');
+      if ((await request.inputValue()) !== 'make it swing\n') throw new Error('Shift+Enter did not add a line');
+      await request.press('Enter');
+      await panel.getByText('Made the selected line swing.').waitFor();
+      await panel.getByRole('button', { name: 'Replace editor code' })[tap]();
+      const expected = before.replace(target, SELECTION_CODE);
+      await page.waitForFunction((code) => window.strudelStudio.engine.getCode() === code, expected);
+      await shot(page, `${name}-selection`);
     },
     mockSignedIn,
   );
