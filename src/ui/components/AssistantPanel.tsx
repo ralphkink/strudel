@@ -14,8 +14,14 @@ import { CODE_LIMIT, PROMPT_LIMIT, type AssistResponse } from '../../core/assist
 import type { EditorSelection } from '../../core/engine';
 import { useController, useStore } from '../context';
 
-/** What the request is about: the selection, the whole document, or nothing (a new pattern). */
+/**
+ * What the request is about: the selection (or, without one, the cursor position, where the answer is inserted),
+ * the whole document, or nothing (a new pattern).
+ */
 type Context = 'selection' | 'document' | 'new';
+
+const sameSelection = (a: EditorSelection | null, b: EditorSelection | null) =>
+  a === b || (a !== null && b !== null && a.from === b.from && a.to === b.to);
 
 interface Answer extends AssistResponse {
   target: AssistTarget;
@@ -30,11 +36,14 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
   const effort = settings.aiEffort;
   const credits = requestCredits(model, effort);
   const [prompt, setPrompt] = useState('');
-  // The selection is the default context, else the whole document. The user can override it until the
-  // selection changes.
+  // The selection is the default context; without one, the answer is inserted at the cursor. The user can
+  // override the choice until the selection changes.
   const [selection, setSelection] = useState<EditorSelection | null>(() => controller.engine.getSelection());
+  const [cursor, setCursor] = useState(() => controller.engine.getCursor());
   const [override, setOverride] = useState<Context | null>(() => (controller.engine.getCode().trim() ? null : 'new'));
-  const context: Context = override === 'selection' && !selection ? 'document' : (override ?? (selection ? 'selection' : 'document'));
+  const context: Context = override ?? 'selection';
+  const inserting = context === 'selection' && !selection;
+  const lastSelection = useRef(selection);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [result, setResult] = useState<Answer | null>(null);
@@ -51,6 +60,10 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
     () =>
       controller.engine.onSelectionChange((next) => {
         setSelection(next);
+        setCursor(controller.engine.getCursor());
+        // Moving the cursor keeps the choice; a new or cleared selection ends the override.
+        if (sameSelection(lastSelection.current, next)) return;
+        lastSelection.current = next;
         setOverride((current) => (current === 'new' ? current : null));
       }),
     [controller],
@@ -94,8 +107,13 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
     event?.preventDefault();
     if (!prompt.trim() || busy) return;
     const code = context === 'new' ? '' : controller.engine.getCode();
+    const at = controller.engine.getCursor()?.pos ?? code.length;
     const target: AssistTarget =
-      context === 'selection' && selection ? { kind: 'selection', from: selection.from, to: selection.to, text: selection.text } : { kind: 'document' };
+      context !== 'selection'
+        ? { kind: 'document' }
+        : selection
+          ? { kind: 'selection', from: selection.from, to: selection.to, text: selection.text }
+          : { kind: 'insert', at, before: code.slice(0, at), after: code.slice(at) };
     if (code.length > CODE_LIMIT) {
       setFailure(`The code is too long for the assistant (limit ${CODE_LIMIT.toLocaleString()} characters).`);
       return;
@@ -110,7 +128,14 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
     setOutput('');
     try {
       const answer = await controller.assistant.assist(
-        { prompt: prompt.trim(), code, selection: target.kind === 'selection' ? target.text : undefined, model: model.id, effort },
+        {
+          prompt: prompt.trim(),
+          code,
+          selection: target.kind === 'selection' ? target.text : undefined,
+          cursor: target.kind === 'insert' ? target.at : undefined,
+          model: model.id,
+          effort,
+        },
         { onReasoning: (delta) => setReasoning((text) => text + delta), onOutput: (delta) => setOutput((text) => text + delta) },
         request.signal,
       );
@@ -146,11 +171,19 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
   const apply = () => {
     if (!result) return;
     if (!controller.applyGeneratedCode(result.code, result.target)) {
-      setFailure('The selected code has changed since the request. Select it again and generate a new answer.');
+      setFailure(
+        result.target.kind === 'insert'
+          ? 'The code around the cursor has changed since the request. Generate a new answer.'
+          : 'The selected code has changed since the request. Select it again and generate a new answer.',
+      );
       return;
     }
     controller.notify(
-      result.target.kind === 'selection' ? 'Selection replaced. Undo restores it.' : 'Code replaced. Undo restores the previous version.',
+      result.target.kind === 'selection'
+        ? 'Selection replaced. Undo restores it.'
+        : result.target.kind === 'insert'
+          ? 'Code inserted. Undo removes it.'
+          : 'Code replaced. Undo restores the previous version.',
       'success',
     );
     setResult(null);
@@ -168,13 +201,15 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
                 type="button"
                 className={context === value ? 'active' : ''}
                 aria-pressed={context === value}
-                disabled={busy || (value === 'selection' && !selection)}
+                disabled={busy}
                 onClick={() => setOverride(value)}
               >
                 {value === 'selection'
                   ? selection
                     ? `Selection (${selection.lines} ${selection.lines === 1 ? 'line' : 'lines'})`
-                    : 'Selection'
+                    : cursor
+                      ? `Insert (line ${cursor.line})`
+                      : 'Insert'
                   : value === 'document'
                     ? 'Document'
                     : 'New pattern'}
@@ -219,7 +254,9 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
             value={prompt}
             maxLength={PROMPT_LIMIT}
             placeholder={
-              context === 'selection'
+              inserting
+                ? 'e.g. add a hi-hat line here'
+                : context === 'selection'
                 ? 'e.g. make this part swing'
                 : context === 'document'
                   ? 'e.g. add a hi-hat on every eighth and make the bass darker'
@@ -272,7 +309,7 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
           </pre>
           <div className="button-row">
             <button type="button" className="button primary" onClick={apply}>
-              Replace editor code
+              {result.target.kind === 'selection' ? 'Replace selection' : result.target.kind === 'insert' ? 'Insert at cursor' : 'Replace editor code'}
             </button>
             <button type="button" className="button" onClick={() => setResult(null)}>
               Discard

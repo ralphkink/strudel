@@ -155,6 +155,14 @@ export class Engine {
     return { from, to, text, lines: view.state.doc.lineAt(to).number - view.state.doc.lineAt(from).number + 1 };
   }
 
+  /** The cursor position and its line number (1-based), or null before the editor is mounted. */
+  getCursor(): { pos: number; line: number } | null {
+    const view = this.view;
+    if (!view) return null;
+    const pos = view.state.selection.main.head;
+    return { pos, line: view.state.doc.lineAt(pos).number };
+  }
+
   onSelectionChange(listener: (selection: EditorSelection | null) => void): () => void {
     this.selectionListeners.add(listener);
     return () => this.selectionListeners.delete(listener);

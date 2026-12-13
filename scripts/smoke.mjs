@@ -199,6 +199,7 @@ await run('phone', { ...devices['Pixel 7'] }, async (page) => {
 // The AI assistant, signed in, with the API mocked in the browser (no OpenAI call in CI).
 const ASSIST_CODE = '$: s("bd*2, hh*8").bank("RolandTR909")';
 const SELECTION_CODE = '.decay(.2).sustain(0).swing(4)';
+const INSERT_CODE = '\n$: s("oh*4").gain(.5)';
 async function mockSignedIn(page) {
   await page.route('**/.auth/me', (route) =>
     route.fulfill({
@@ -221,8 +222,11 @@ async function mockSignedIn(page) {
     // With a selection, the answer replaces only the selected text.
     const selected = typeof body.selection === 'string' && body.selection;
     if (selected && !body.code.includes(body.selection)) return route.fulfill({ status: 400, json: { error: 'selection not in code' } });
-    const code = selected ? SELECTION_CODE : ASSIST_CODE;
-    const explanation = selected ? 'Made the selected line swing.' : 'Added hi-hats on eighths with a 909 kit.';
+    // With a cursor position (insert mode), the answer is inserted there.
+    const inserting = typeof body.cursor === 'number';
+    if (inserting && (body.cursor < 0 || body.cursor > body.code.length)) return route.fulfill({ status: 400, json: { error: 'bad cursor' } });
+    const code = selected ? SELECTION_CODE : inserting ? INSERT_CODE : ASSIST_CODE;
+    const explanation = selected ? 'Made the selected line swing.' : inserting ? 'Added open hi-hats below.' : 'Added hi-hats on eighths with a 909 kit.';
     const answer = JSON.stringify({ explanation, code });
     const events = [
       { type: 'reasoning', delta: 'Keeping the kick, adding closed hi-hats on eighths.' },
@@ -273,6 +277,9 @@ for (const [name, options] of [
       }
       await panel.getByLabel('Model').selectOption('gpt-6-luna');
       await panel.getByRole('button', { name: 'Medium' })[tap]();
+      // Without a selection the panel is in insert mode; choose the whole document instead.
+      await panel.getByRole('button', { name: /^Insert \(line \d+\)$/, pressed: true }).waitFor();
+      await panel.getByRole('button', { name: 'Document' })[tap]();
       await panel.getByLabel('Request').fill('add hi-hats on eighths');
       await panel.getByRole('button', { name: 'Generate' })[tap]();
       await panel.getByText('Added hi-hats').waitFor();
@@ -299,10 +306,24 @@ for (const [name, options] of [
       if ((await request.inputValue()) !== 'make it swing\n') throw new Error('Shift+Enter did not add a line');
       await request.press('Enter');
       await panel.getByText('Made the selected line swing.').waitFor();
-      await panel.getByRole('button', { name: 'Replace editor code' })[tap]();
+      await panel.getByRole('button', { name: 'Replace selection' })[tap]();
       const expected = before.replace(target, SELECTION_CODE);
       await page.waitForFunction((code) => window.strudelStudio.engine.getCode() === code, expected);
       await shot(page, `${name}-selection`);
+
+      // Without a selection, the answer is inserted at the cursor, and the selector shows the line.
+      const lines = await page.evaluate(() => {
+        const view = window.strudelStudio.engine.view;
+        view.dispatch({ selection: { anchor: view.state.doc.length } });
+        return view.state.doc.lines;
+      });
+      await panel.getByRole('button', { name: `Insert (line ${lines})`, pressed: true }).waitFor();
+      await request.fill('add open hi-hats');
+      await request.press('Enter');
+      await panel.getByText('Added open hi-hats below.').waitFor();
+      await shot(page, `${name}-insert`);
+      await panel.getByRole('button', { name: 'Insert at cursor' })[tap]();
+      await page.waitForFunction((code) => window.strudelStudio.engine.getCode() === code, expected + INSERT_CODE);
 
       // The open tab, the panel width, the model and the effort survive a reload.
       const width = (await panel.boundingBox()).width;

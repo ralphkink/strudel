@@ -9,6 +9,8 @@ export interface AssistRequest {
   code: string;
   /** The selected part of `code` that the answer replaces; empty for the whole code. */
   selection?: string;
+  /** Insert mode: position in `code` where the answer is inserted. */
+  cursor?: number;
   model: string;
   effort: AiEffort;
 }

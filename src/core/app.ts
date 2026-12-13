@@ -54,7 +54,11 @@ const DRAFT_KEY = 'strudel.v1.draft';
 const UNTITLED: Omit<OpenDocument, 'modified'> = { itemId: null, title: 'Untitled', kind: 'snippet', savedCode: null };
 
 /** What an assistant answer replaces: a selected range (with its text when asked) or the whole document. */
-export type AssistTarget = { kind: 'document' } | { kind: 'selection'; from: number; to: number; text: string };
+export type AssistTarget =
+  | { kind: 'document' }
+  | { kind: 'selection'; from: number; to: number; text: string }
+  /** Insert at a cursor position; `before` and `after` are the code around it when the request was sent. */
+  | { kind: 'insert'; at: number; before: string; after: string };
 
 export interface SaveDetails {
   title: string;
@@ -292,6 +296,14 @@ export class AppController {
         from = first;
       }
       this.engine.replaceRange(from, from + target.text.length, code);
+    } else if (target.kind === 'insert') {
+      const current = this.engine.getCode();
+      // Insert at the same place even if the code was edited before or after it in the meantime.
+      let at = -1;
+      if (current.startsWith(target.before)) at = target.before.length;
+      else if (current.endsWith(target.after)) at = current.length - target.after.length;
+      if (at < 0) return false;
+      this.engine.replaceRange(at, at, code);
     } else {
       this.engine.setCode(code);
     }

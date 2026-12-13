@@ -22,9 +22,11 @@ If the platform procedure cannot be read, report the access problem before infra
 The owner asked that every future interactive or AI feature follows these patterns, as the AI assistant does
 (`src/ui/components/AssistantPanel.tsx`):
 
-- **Context:** the text selected in the editor is the default context of a request. Without a selection, the whole
-  document is the context. The user can override the choice (e.g. Selection / Document / New pattern); the override
-  ends when the selection changes. An answer about a selection replaces only the selection, as one undoable edit.
+- **Context:** the text selected in the editor is the default context of a request. Without a selection, the feature
+  is in insert mode: the answer is inserted at the cursor, and the context selector shows it (e.g. "Insert (line 5)",
+  as it shows "Selection (2 lines)"). The user can override the choice (e.g. Selection or Insert / Document / New
+  pattern); the override ends when the selection changes (moving the cursor keeps it). An answer about a selection
+  replaces only the selection, and an insertion only adds text, each as one undoable edit.
 - **Prompt fields:** Enter (Return) submits; Shift+Enter adds a new line. Ignore Enter while an input method is
   composing (`isComposing`), and set `enterKeyHint="send"` for on-screen keyboards.
 - **Panels:** interactive tools open as tabs in the dock (`src/ui/components/Dock.tsx`), and their toggles belong to

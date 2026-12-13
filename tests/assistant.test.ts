@@ -29,7 +29,7 @@ describe('parseAssistBody', () => {
   it('accepts a prompt with optional code', () => {
     expect(parseAssistBody(JSON.stringify({ prompt: ' faster ', code: 's("bd")' }))).toEqual({
       ok: true,
-      value: { prompt: 'faster', code: 's("bd")', selection: '', model: 'gpt-6.2-sol', effort: 'low', credits: 2 },
+      value: { prompt: 'faster', code: 's("bd")', selection: '', cursor: null, model: 'gpt-6.2-sol', effort: 'low', credits: 2 },
     });
     expect(parseAssistBody(JSON.stringify({ prompt: 'x', model: 'gpt-6.3-astra', effort: 'high' }))).toMatchObject({
       ok: true,
@@ -52,6 +52,15 @@ describe('parseAssistBody', () => {
     expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'a', selection: 3 })).ok).toBe(false);
   });
 
+  it('accepts a cursor position inside the code, without a selection', () => {
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'ab', cursor: 1 }))).toMatchObject({ ok: true, value: { cursor: 1 } });
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'ab', cursor: 2 })).ok).toBe(true);
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'ab', cursor: 3 })).ok).toBe(false);
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'ab', cursor: -1 })).ok).toBe(false);
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'ab', cursor: 1.5 })).ok).toBe(false);
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'ab', cursor: 1, selection: 'a' })).ok).toBe(false);
+  });
+
   it('accepts only allow-listed models and efforts', () => {
     expect(parseAssistBody(JSON.stringify({ prompt: 'x', model: 'gpt-4o' })).ok).toBe(false);
     expect(parseAssistBody(JSON.stringify({ prompt: 'x', effort: 'xhigh' })).ok).toBe(false);
@@ -59,7 +68,7 @@ describe('parseAssistBody', () => {
 });
 
 describe('buildOpenAiRequest', () => {
-  const request: AssistRequest = { prompt: 'add hats', code: 's("bd")', selection: '', model: 'gpt-6-luna', effort: 'medium', credits: 2 };
+  const request: AssistRequest = { prompt: 'add hats', code: 's("bd")', selection: '', cursor: null, model: 'gpt-6-luna', effort: 'medium', credits: 2 };
 
   it('sends no account id, does not store the response and asks for structured output', () => {
     const body = buildOpenAiRequest(request, 'github:123', { stream: true });
@@ -74,6 +83,13 @@ describe('buildOpenAiRequest', () => {
     expect(body.safety_identifier).toBe(safetyIdentifier('github:123'));
     expect((body.text as { format: { type: string } }).format.type).toBe('json_schema');
     expect(JSON.stringify(body.input)).toContain('s(\\"bd\\")');
+  });
+
+  it('marks the cursor and asks only for the code to insert there', () => {
+    const body = buildOpenAiRequest({ ...request, code: 'setcps(1)\ns("bd")', cursor: 9 }, 'github:1');
+    const content = (body.input as { content: string }[])[0]!.content;
+    expect(content).toContain('setcps(1)<cursor/>\ns("bd")');
+    expect(content).toContain('only the new code to insert at the cursor');
   });
 
   it('asks for a replacement of the selection only, with the whole code as context', () => {
