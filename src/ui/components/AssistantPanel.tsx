@@ -9,10 +9,17 @@ import {
   partialJsonString,
   requestCredits,
 } from '../../../shared/ai';
+import type { AssistTarget } from '../../core/app';
 import { CODE_LIMIT, PROMPT_LIMIT, type AssistResponse } from '../../core/assistant';
+import type { EditorSelection } from '../../core/engine';
 import { useController, useStore } from '../context';
 
-type Mode = 'edit' | 'new';
+/** What the request is about: the selection, the whole document, or nothing (a new pattern). */
+type Context = 'selection' | 'document' | 'new';
+
+interface Answer extends AssistResponse {
+  target: AssistTarget;
+}
 
 /** Asks the AI assistant (through the app's API) to write or change the pattern. Requires sign-in. */
 export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
@@ -23,10 +30,14 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
   const effort = settings.aiEffort;
   const credits = requestCredits(model, effort);
   const [prompt, setPrompt] = useState('');
-  const [mode, setMode] = useState<Mode>(() => (controller.engine.getCode().trim() ? 'edit' : 'new'));
+  // The selection is the default context, else the whole document. The user can override it until the
+  // selection changes.
+  const [selection, setSelection] = useState<EditorSelection | null>(() => controller.engine.getSelection());
+  const [override, setOverride] = useState<Context | null>(() => (controller.engine.getCode().trim() ? null : 'new'));
+  const context: Context = override === 'selection' && !selection ? 'document' : (override ?? (selection ? 'selection' : 'document'));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [result, setResult] = useState<AssistResponse | null>(null);
+  const [result, setResult] = useState<Answer | null>(null);
   const [reasoning, setReasoning] = useState('');
   const [output, setOutput] = useState('');
   const [creditsLeft, setCreditsLeft] = useState<number | null>(null);
@@ -35,6 +46,15 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => () => abort.current?.abort(), []);
+
+  useEffect(
+    () =>
+      controller.engine.onSelectionChange((next) => {
+        setSelection(next);
+        setOverride((current) => (current === 'new' ? current : null));
+      }),
+    [controller],
+  );
 
   // Credits left today, and whether this account may reset them (decided by the API).
   useEffect(() => {
@@ -70,10 +90,12 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
     );
   }
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
     if (!prompt.trim() || busy) return;
-    const code = mode === 'edit' ? controller.engine.getCode() : '';
+    const code = context === 'new' ? '' : controller.engine.getCode();
+    const target: AssistTarget =
+      context === 'selection' && selection ? { kind: 'selection', from: selection.from, to: selection.to, text: selection.text } : { kind: 'document' };
     if (code.length > CODE_LIMIT) {
       setFailure(`The code is too long for the assistant (limit ${CODE_LIMIT.toLocaleString()} characters).`);
       return;
@@ -88,11 +110,11 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
     setOutput('');
     try {
       const answer = await controller.assistant.assist(
-        { prompt: prompt.trim(), code, model: model.id, effort },
+        { prompt: prompt.trim(), code, selection: target.kind === 'selection' ? target.text : undefined, model: model.id, effort },
         { onReasoning: (delta) => setReasoning((text) => text + delta), onOutput: (delta) => setOutput((text) => text + delta) },
         request.signal,
       );
-      setResult(answer);
+      setResult({ ...answer, target });
       setCreditsLeft(answer.creditsLeft);
     } catch (err) {
       if (request.signal.aborted) return;
@@ -123,8 +145,14 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
 
   const apply = () => {
     if (!result) return;
-    controller.applyGeneratedCode(result.code);
-    controller.notify('Code replaced. Undo restores the previous version.', 'success');
+    if (!controller.applyGeneratedCode(result.code, result.target)) {
+      setFailure('The selected code has changed since the request. Select it again and generate a new answer.');
+      return;
+    }
+    controller.notify(
+      result.target.kind === 'selection' ? 'Selection replaced. Undo restores it.' : 'Code replaced. Undo restores the previous version.',
+      'success',
+    );
     setResult(null);
   };
 
@@ -132,14 +160,26 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
     <div className="assistant">
       <form className="form" onSubmit={submit}>
         <fieldset className="field">
-          <legend>Mode</legend>
+          <legend>Context</legend>
           <div className="segmented">
-            <button type="button" className={mode === 'edit' ? 'active' : ''} aria-pressed={mode === 'edit'} onClick={() => setMode('edit')}>
-              Change current code
-            </button>
-            <button type="button" className={mode === 'new' ? 'active' : ''} aria-pressed={mode === 'new'} onClick={() => setMode('new')}>
-              New pattern
-            </button>
+            {(['selection', 'document', 'new'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={context === value ? 'active' : ''}
+                aria-pressed={context === value}
+                disabled={busy || (value === 'selection' && !selection)}
+                onClick={() => setOverride(value)}
+              >
+                {value === 'selection'
+                  ? selection
+                    ? `Selection (${selection.lines} ${selection.lines === 1 ? 'line' : 'lines'})`
+                    : 'Selection'
+                  : value === 'document'
+                    ? 'Document'
+                    : 'New pattern'}
+              </button>
+            ))}
           </div>
         </fieldset>
         <div className="assistant-options">
@@ -178,10 +218,20 @@ export function AssistantPanel({ onSignIn }: { onSignIn: () => void }) {
             rows={4}
             value={prompt}
             maxLength={PROMPT_LIMIT}
-            placeholder={mode === 'edit' ? 'e.g. add a hi-hat on every eighth and make the bass darker' : 'e.g. a slow ambient pattern with pads and soft drums'}
+            placeholder={
+              context === 'selection'
+                ? 'e.g. make this part swing'
+                : context === 'document'
+                  ? 'e.g. add a hi-hat on every eighth and make the bass darker'
+                  : 'e.g. a slow ambient pattern with pads and soft drums'
+            }
+            enterKeyHint="send"
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) void submit(event);
+              // Enter submits, Shift+Enter adds a line (the convention for all prompt fields).
+              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void submit();
             }}
           />
         </label>

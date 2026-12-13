@@ -24,8 +24,10 @@ export const AI_LIMITS = {
 
 export interface AssistRequest {
   prompt: string;
-  /** The code to change. Empty to write a new pattern. */
+  /** The code in the editor. Empty to write a new pattern. */
   code: string;
+  /** The selected part of `code` to change. Empty to change the whole code. */
+  selection: string;
   model: string;
   effort: AiEffort;
   /** Credits this request costs against the daily budget. */
@@ -46,9 +48,10 @@ export function parseAssistBody(text: string): Validation<AssistRequest> {
     return { ok: false, error: 'The request body must be valid JSON.' };
   }
   if (typeof body !== 'object' || body === null) return { ok: false, error: 'The request body must be an object.' };
-  const { prompt, code, model: modelId, effort: effortValue } = body as {
+  const { prompt, code, selection, model: modelId, effort: effortValue } = body as {
     prompt?: unknown;
     code?: unknown;
+    selection?: unknown;
     model?: unknown;
     effort?: unknown;
   };
@@ -58,13 +61,16 @@ export function parseAssistBody(text: string): Validation<AssistRequest> {
   if ((code ?? '').length > AI_LIMITS.code) {
     return { ok: false, error: `The code is too long for the assistant (limit ${AI_LIMITS.code} characters).` };
   }
+  if (selection !== undefined && typeof selection !== 'string') return { ok: false, error: 'selection must be a string.' };
+  if ((selection ?? '').length > AI_LIMITS.code) return { ok: false, error: 'The selection is too long for the assistant.' };
+  if (selection && !(code ?? '').includes(selection)) return { ok: false, error: 'The selection must be part of the code.' };
   const model = findModel(modelId ?? DEFAULT_AI_MODEL);
   if (!model) return { ok: false, error: 'This model is not available.' };
   const effort = effortValue ?? DEFAULT_AI_EFFORT;
   if (!isEffort(effort)) return { ok: false, error: 'This effort level is not available.' };
   return {
     ok: true,
-    value: { prompt: prompt.trim(), code: code ?? '', model: model.id, effort, credits: requestCredits(model, effort) },
+    value: { prompt: prompt.trim(), code: code ?? '', selection: selection ?? '', model: model.id, effort, credits: requestCredits(model, effort) },
   };
 }
 
@@ -72,7 +78,10 @@ export const INSTRUCTIONS = `You are the coding assistant of Strudel Studio, a l
 You write or change Strudel code as the user asks.
 
 Rules for the code:
-- Return complete, runnable Strudel code that replaces the whole editor content. Never return a fragment or a diff.
+- Return complete, runnable Strudel code that replaces the whole editor content. Never return a diff.
+- When the request names a selected part of the code, that part is the subject: return in "code" only its replacement,
+  which is put exactly where the selection was. Use the rest of the code as context only, keep the indentation of the
+  selection, and make sure the whole code still runs after the replacement.
 - Use only functions that exist in Strudel, e.g. note, n, s, sound, stack, cat, seq, $:, setcps, scale, chord, voicing, arrange, and effects such as lpf, hpf, room, delay, gain, pan, crush, shape, jux, rev, fast, slow, every, sometimes, degradeBy, euclid via mini-notation "bd(3,8)".
 - Prefer mini-notation for rhythms and melodies. Use the default sample names (bd, sd, hh, oh, cp, rim, lt, mt, ht, cr, rd, perc, casio, jazz, metal, east, crow, insect, wind, numbers) and the built-in synths (sine, square, sawtooth, triangle, supersaw) or GM soundfonts (e.g. gm_acoustic_bass, gm_epiano1) unless the user's code loads other samples.
 - When changing existing code, keep its structure, style, tempo and comments unless the user asks otherwise, and change only what the request requires.
@@ -97,9 +106,11 @@ export function buildOpenAiRequest(
   ownerId: string,
   options: { stream?: boolean; summary?: boolean } = {},
 ): Record<string, unknown> {
-  const context = request.code.trim()
-    ? `Current code in the editor:\n<code>\n${request.code}\n</code>`
-    : 'The editor is empty. Write a new pattern.';
+  const context = request.selection
+    ? `Current code in the editor (context only):\n<code>\n${request.code}\n</code>\n\nSelected part to change:\n<selection>\n${request.selection}\n</selection>\n\nReturn in "code" only the replacement for the selected part.`
+    : request.code.trim()
+      ? `Current code in the editor:\n<code>\n${request.code}\n</code>`
+      : 'The editor is empty. Write a new pattern.';
   return {
     model: request.model,
     instructions: INSTRUCTIONS,

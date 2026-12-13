@@ -29,7 +29,7 @@ describe('parseAssistBody', () => {
   it('accepts a prompt with optional code', () => {
     expect(parseAssistBody(JSON.stringify({ prompt: ' faster ', code: 's("bd")' }))).toEqual({
       ok: true,
-      value: { prompt: 'faster', code: 's("bd")', model: 'gpt-6.2-sol', effort: 'low', credits: 2 },
+      value: { prompt: 'faster', code: 's("bd")', selection: '', model: 'gpt-6.2-sol', effort: 'low', credits: 2 },
     });
     expect(parseAssistBody(JSON.stringify({ prompt: 'x', model: 'gpt-6.3-astra', effort: 'high' }))).toMatchObject({
       ok: true,
@@ -46,6 +46,12 @@ describe('parseAssistBody', () => {
     expect(parseAssistBody('{').ok).toBe(false);
   });
 
+  it('accepts a selection only when it is part of the code', () => {
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'a\nb', selection: 'b' }))).toMatchObject({ ok: true, value: { selection: 'b' } });
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'a', selection: 'zzz' })).ok).toBe(false);
+    expect(parseAssistBody(JSON.stringify({ prompt: 'x', code: 'a', selection: 3 })).ok).toBe(false);
+  });
+
   it('accepts only allow-listed models and efforts', () => {
     expect(parseAssistBody(JSON.stringify({ prompt: 'x', model: 'gpt-4o' })).ok).toBe(false);
     expect(parseAssistBody(JSON.stringify({ prompt: 'x', effort: 'xhigh' })).ok).toBe(false);
@@ -53,7 +59,7 @@ describe('parseAssistBody', () => {
 });
 
 describe('buildOpenAiRequest', () => {
-  const request: AssistRequest = { prompt: 'add hats', code: 's("bd")', model: 'gpt-6-luna', effort: 'medium', credits: 2 };
+  const request: AssistRequest = { prompt: 'add hats', code: 's("bd")', selection: '', model: 'gpt-6-luna', effort: 'medium', credits: 2 };
 
   it('sends no account id, does not store the response and asks for structured output', () => {
     const body = buildOpenAiRequest(request, 'github:123', { stream: true });
@@ -68,6 +74,15 @@ describe('buildOpenAiRequest', () => {
     expect(body.safety_identifier).toBe(safetyIdentifier('github:123'));
     expect((body.text as { format: { type: string } }).format.type).toBe('json_schema');
     expect(JSON.stringify(body.input)).toContain('s(\\"bd\\")');
+  });
+
+  it('asks for a replacement of the selection only, with the whole code as context', () => {
+    const body = buildOpenAiRequest({ ...request, code: 'setcps(1)\ns("bd sd")', selection: 's("bd sd")' }, 'github:1');
+    const input = JSON.stringify(body.input);
+    expect(input).toContain('Selected part to change');
+    expect(input).toContain('setcps(1)');
+    expect(input).toContain('only the replacement for the selected part');
+    expect(JSON.stringify(buildOpenAiRequest(request, 'github:1').input)).not.toContain('Selected part');
   });
 
   it('can leave out reasoning summaries', () => {
