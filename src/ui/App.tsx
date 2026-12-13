@@ -51,11 +51,16 @@ export function App() {
   const settings = useStore(controller.settings);
   const { coarse, showShortcuts } = useInputCapabilities();
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [dock, setDock] = useState<DockTabId | null>(null);
+  /** The open dock tab is a setting, so the layout survives a reload. */
+  const dock = DOCK_TABS.some((tab) => tab.id === settings.dockTab) ? (settings.dockTab as DockTabId) : null;
+  const setDock = useCallback((tab: DockTabId | null) => controller.settings.set({ dockTab: tab }), [controller]);
   /** Focus the commands search when the panel was opened from the keyboard. */
   const [focusCommands, setFocusCommands] = useState(false);
   /** Opens a dock tab, switches to it, or closes the dock when it is already showing. */
-  const toggleDock = useCallback((tab: DockTabId) => setDock((current) => (current === tab ? null : tab)), []);
+  const toggleDock = useCallback(
+    (tab: DockTabId) => setDock(controller.settings.get().dockTab === tab ? null : tab),
+    [controller, setDock],
+  );
   const [saveRequest, setSaveRequest] = useState<SaveRequest | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [errorHidden, setErrorHidden] = useState<string | null>(null);

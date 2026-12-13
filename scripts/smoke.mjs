@@ -303,6 +303,19 @@ for (const [name, options] of [
       const expected = before.replace(target, SELECTION_CODE);
       await page.waitForFunction((code) => window.strudelStudio.engine.getCode() === code, expected);
       await shot(page, `${name}-selection`);
+
+      // The open tab, the panel width, the model and the effort survive a reload.
+      const width = (await panel.boundingBox()).width;
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.reload();
+      await page.locator('.dock').getByRole('tab', { name: 'AI assistant', selected: true }).waitFor();
+      const reloaded = page.locator('.dock');
+      if ((await reloaded.getByLabel('Model').inputValue()) !== 'gpt-6-luna') throw new Error('reload: model not restored');
+      await reloaded.getByRole('button', { name: 'Medium', pressed: true }).waitFor();
+      if (!name.endsWith('phone')) {
+        const restoredWidth = (await reloaded.boundingBox()).width;
+        if (Math.abs(restoredWidth - width) > 2) throw new Error(`reload: width ${width} -> ${restoredWidth}`);
+      }
     },
     mockSignedIn,
   );
