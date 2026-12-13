@@ -296,7 +296,7 @@ export function App() {
       <Toast />
 
       {panel && (
-        <Sheet key={panel} title={PANEL_TITLES[panel]} onClose={closePanel}>
+        <Sheet key={panel} title={PANEL_TITLES[panel]} onClose={closePanel} className={panel === 'account' ? 'wide' : ''}>
           {panel === 'library' && (
             <LibraryPanel
               onOpen={openItem}

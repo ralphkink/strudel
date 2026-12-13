@@ -19,11 +19,13 @@ export function Sheet({
   onClose,
   children,
   actions,
+  className = '',
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   actions?: ReactNode;
+  className?: string;
 }) {
   const ref = useRef<HTMLElement>(null);
   const close = useRef(onClose);
@@ -40,7 +42,7 @@ export function Sheet({
   return (
     <div className="sheet-layer">
       <div className="sheet-backdrop" onClick={onClose} aria-hidden="true" />
-      <section className="sheet" role="dialog" aria-label={title} tabIndex={-1} ref={ref} onKeyDown={(event) => onEscape(event, close.current)}>
+      <section className={`sheet ${className}`} role="dialog" aria-label={title} tabIndex={-1} ref={ref} onKeyDown={(event) => onEscape(event, close.current)}>
         <header className="sheet-header">
           <span className="sheet-grip" aria-hidden="true" />
           <h2>{title}</h2>
